@@ -1,0 +1,50 @@
+x-app: &app
+  build: .
+  environment: &app-env
+    DATABASE_URL: postgresql+psycopg://miner:miner@db:5432/scenario_miner
+    TEST_DATABASE_URL: postgresql+psycopg://miner:miner@db:5432/scenario_miner_test
+    NUSCENES_ROOT: /app/data/nuscenes
+    NUSCENES_VERSION: v1.0-mini
+    EMBEDDER: clip
+    HF_HOME: /cache/hf
+  volumes:
+    - .:/app
+    - ./data:/app/data:ro
+    - model-cache:/cache
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: miner
+      POSTGRES_PASSWORD: miner
+      POSTGRES_DB: scenario_miner
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U miner"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    <<: *app
+    ports:
+      - "8000:8000"
+
+  notebook:
+    <<: *app
+    profiles: [notebook]
+    command: jupyter lab --ip 0.0.0.0 --port 8888 --no-browser --allow-root --IdentityProvider.token=''
+    ports:
+      - "8888:8888"
+
+volumes:
+  pgdata:
+  model-cache:
