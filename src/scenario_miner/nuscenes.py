@@ -62,7 +62,7 @@ class NuScenesTables:
 
 def category_group(name: str) -> str:
     """Coarse group for a nuScenes category name, e.g. 'vehicle.car' -> 'vehicle'."""
-    if name.startswith("human.pedestrian"):
+    if name.startswith("human."):
         return "pedestrian"
     return name.split(".", 1)[0]
 

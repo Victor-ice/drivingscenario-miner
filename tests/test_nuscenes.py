@@ -43,6 +43,7 @@ def test_missing_root_raises(tmp_path):
         ("vehicle.bicycle", "vehicle"),
         ("human.pedestrian.adult", "pedestrian"),
         ("movable_object.trafficcone", "movable_object"),
+        ("human.other", "pedestrian"),
         ("animal", "animal"),
     ],
 )
