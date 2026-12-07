@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from scenario_miner.api import create_app
 from scenario_miner.cli import app as cli_app
 from scenario_miner.config import get_settings
-from scenario_miner.db import Frame
+from scenario_miner.db import Frame, make_engine
 from scenario_miner.embedder import HashEmbedder
 from scenario_miner.index import index_frames
 from scenario_miner.ingest import ingest
@@ -26,6 +26,13 @@ def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
     assert r.json() == {"status": "ok"}
+
+
+def test_health_db_down():
+    bad = make_engine("postgresql+psycopg://miner:miner@127.0.0.1:1/nope?connect_timeout=2")
+    r = TestClient(create_app(bad, HashEmbedder())).get("/health")
+    assert r.status_code == 503
+    assert r.json() == {"status": "unavailable"}
 
 
 def test_search_shape(client):

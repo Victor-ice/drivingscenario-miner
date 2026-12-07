@@ -1,11 +1,12 @@
 """FastAPI app: text search over indexed driving frames."""
 
+import threading
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
-from sqlalchemy import Engine, func, select
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import Session
 
 from scenario_miner.config import get_settings
@@ -36,21 +37,33 @@ def create_app(
     app = FastAPI(title="Driving Scenario Miner")
     state: dict = {"engine": engine, "embedder": embedder, "data_root": data_root}
 
+    # Sync endpoints run in a threadpool: guard lazy init so each is built exactly once.
+    lock = threading.Lock()
+
     def get_engine() -> Engine:
         if state["engine"] is None:
-            state["engine"] = make_engine(get_settings().database_url)
+            with lock:
+                if state["engine"] is None:
+                    state["engine"] = make_engine(get_settings().database_url)
         return state["engine"]
 
     def get_emb() -> Embedder:
         if state["embedder"] is None:
-            state["embedder"] = get_embedder(get_settings().embedder)
+            with lock:
+                if state["embedder"] is None:
+                    state["embedder"] = get_embedder(get_settings().embedder)
         return state["embedder"]
 
     def get_root() -> Path:
         return state["data_root"] or get_settings().nuscenes_root
 
     @app.get("/health")
-    def health() -> dict[str, str]:
+    def health():
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception:
+            return JSONResponse({"status": "unavailable"}, status_code=503)
         return {"status": "ok"}
 
     @app.get("/search")
