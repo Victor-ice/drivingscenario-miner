@@ -1,7 +1,17 @@
 """SQLAlchemy models and schema setup for PostgreSQL + pgvector."""
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import BigInteger, Engine, ForeignKey, Index, Integer, String, Text, create_engine, text
+from sqlalchemy import (
+    BigInteger,
+    Engine,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 EMBEDDING_DIM = 512
