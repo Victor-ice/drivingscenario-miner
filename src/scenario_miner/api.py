@@ -1,0 +1,96 @@
+"""FastAPI app: text search over indexed driving frames."""
+
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
+
+from scenario_miner.config import get_settings
+from scenario_miner.db import Annotation, Frame, Sample, Scene, make_engine
+from scenario_miner.embedder import Embedder, get_embedder
+from scenario_miner.search import SearchHit, search_frames
+
+Channel = Literal[
+    "CAM_FRONT",
+    "CAM_FRONT_LEFT",
+    "CAM_FRONT_RIGHT",
+    "CAM_BACK",
+    "CAM_BACK_LEFT",
+    "CAM_BACK_RIGHT",
+]
+
+
+def create_app(
+    engine: Engine | None = None,
+    embedder: Embedder | None = None,
+    data_root: Path | None = None,
+) -> FastAPI:
+    """Build the app. Anything left None comes from settings, lazily and once.
+
+    `data_root` is the nuScenes root images are served from (default settings.nuscenes_root);
+    tests point it at the synthetic dataset.
+    """
+    app = FastAPI(title="Driving Scenario Miner")
+    state: dict = {"engine": engine, "embedder": embedder, "data_root": data_root}
+
+    def get_engine() -> Engine:
+        if state["engine"] is None:
+            state["engine"] = make_engine(get_settings().database_url)
+        return state["engine"]
+
+    def get_emb() -> Embedder:
+        if state["embedder"] is None:
+            state["embedder"] = get_embedder(get_settings().embedder)
+        return state["embedder"]
+
+    def get_root() -> Path:
+        return state["data_root"] or get_settings().nuscenes_root
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/search")
+    def search(
+        q: Annotated[str, Query()],
+        limit: Annotated[int, Query(ge=1, le=50)] = 10,
+        channel: Channel | None = None,
+    ) -> list[SearchHit]:
+        q = q.strip()
+        if not q:
+            raise HTTPException(status_code=422, detail="q must not be blank")
+        return search_frames(get_engine(), get_emb().embed_text(q), limit, channel)
+
+    @app.get("/frames/{token}/image")
+    def frame_image(token: str) -> FileResponse:
+        with Session(get_engine()) as session:
+            filename = session.scalars(select(Frame.filename).where(Frame.token == token)).first()
+        if filename is None:
+            raise HTTPException(status_code=404, detail="unknown frame")
+        path = get_root() / filename
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="image file missing")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/stats")
+    def stats() -> dict[str, int]:
+        with Session(get_engine()) as s:
+            return {
+                "scenes": s.scalar(select(func.count()).select_from(Scene)),
+                "samples": s.scalar(select(func.count()).select_from(Sample)),
+                "frames": s.scalar(select(func.count()).select_from(Frame)),
+                "annotations": s.scalar(select(func.count()).select_from(Annotation)),
+                "frames_indexed": s.scalar(
+                    select(func.count()).select_from(Frame).where(Frame.embedding.is_not(None))
+                ),
+            }
+
+    return app
+
+
+def app_factory() -> FastAPI:
+    """uvicorn factory entry point (`scenario_miner.api:app_factory`)."""
+    return create_app()
