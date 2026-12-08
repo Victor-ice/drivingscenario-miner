@@ -1,5 +1,7 @@
 # Driving Scenario Miner
 
+[![CI](https://github.com/Victor-ice/drivingscenario-miner/actions/workflows/ci.yml/badge.svg)](https://github.com/Victor-ice/drivingscenario-miner/actions/workflows/ci.yml)
+
 Find the rare driving moments an autonomous-driving model struggles with, by searching
 camera footage in plain language.
 
@@ -15,21 +17,25 @@ serves text-to-scenario search over the results.
 ## Architecture
 
 ```
-nuScenes JSON tables ──▶ ingest ──▶ PostgreSQL   (scenes, samples, ego poses, frames, 3D boxes)
-camera keyframes     ──▶ CLIP   ──▶ Weaviate     (one vector per frame, cosine HNSW)
+nuScenes JSON tables ──▶ ingest ──▶ PostgreSQL   scenes, samples, frames, 3D boxes
+camera keyframes     ──▶ CLIP   ──▶ pgvector     frames.embedding, 512-d, HNSW cosine index
                                         │
-"cyclist at night" ──▶ CLIP text ──▶ near_vector search ──▶ FastAPI joins hits with metadata
+"cyclist at night" ──▶ CLIP text ──▶ one SQL query ──▶ FastAPI returns hits with metadata
 ```
 
 | Piece | Choice | Why |
 | --- | --- | --- |
-| Metadata | PostgreSQL + SQLAlchemy | Joins between scenes, samples and boxes; SQL for later scenario queries |
-| Vectors | Weaviate, self-provided vectors | Filtered ANN search (by camera now, by tag later); stable UUIDs from frame tokens make re-indexing an upsert |
+| Storage | PostgreSQL 16 + pgvector | Vectors live next to the metadata: one database, and one SQL query filters by camera, ranks by similarity and joins scenes and boxes. Enough for this scale (2,424 vectors) |
 | Embeddings | OpenCLIP ViT-B/32 | Images and text share one space, so a sentence can search frames |
 | nuScenes reading | Plain JSON tables, no devkit | Ingest needs a handful of joins; this keeps the image small |
 | API | FastAPI | Typed responses, OpenAPI docs at `/docs` |
+| Runtime | Docker Compose | `db`, `api` and an optional Jupyter `notebook` service |
+
+Ingest is idempotent, and `index` only embeds frames that have no vector yet.
 
 ## Quick start
+
+Requires Docker.
 
 1. Download **nuScenes mini** (free account required) from
    [nuscenes.org/download](https://www.nuscenes.org/nuscenes#download) and unpack it to
@@ -37,45 +43,69 @@ camera keyframes     ──▶ CLIP   ──▶ Weaviate     (one vector per fra
 2. Start the services and load the data:
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-make install          # package + CLIP + dev tools
-make up               # PostgreSQL + Weaviate in Docker
-make ingest           # metadata into PostgreSQL
-make index            # CLIP embeddings into Weaviate
-make serve            # API on http://localhost:8000
+git clone https://github.com/Victor-ice/drivingscenario-miner.git
+cd drivingscenario-miner
+docker compose up -d --build
+docker compose run --rm api scenario-miner ingest   # metadata into PostgreSQL
+docker compose run --rm api scenario-miner index    # CLIP embeddings into pgvector
 ```
 
-3. Search:
+On the mini split, ingest loads 10 scenes, 404 samples, 2,424 camera frames and 18,538
+boxes. Indexing all frames with CLIP on a CPU takes several minutes (model weights are
+cached in a Docker volume after the first download).
+
+3. Search (the API is on http://localhost:8000, docs at `/docs`):
 
 ```bash
 curl "http://localhost:8000/search?q=pedestrian+crossing+at+night&channel=CAM_FRONT&limit=5"
 ```
 
-Each hit returns the scene name and description, camera, similarity score, a link to the
-image, and object counts from the 3D boxes at that moment, for example
-`{"vehicle": 7, "pedestrian": 3}`.
-
-To run everything in Docker instead: `docker compose up --build`, then
-`docker compose exec api scenario-miner ingest` and `... index`.
+Each hit returns the scene name and description, camera, similarity score (cosine), a link
+to the image, and object counts from the 3D boxes at that moment, for example
+`{"vehicle": 21, "pedestrian": 10}`.
 
 ## API
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /search?q=&limit=&channel=` | Text-to-frame search, optional camera filter |
+| `GET /search?q=&limit=&channel=` | Text-to-frame search, `limit` 1 to 50, optional camera filter |
 | `GET /frames/{token}/image` | The camera image for a hit |
 | `GET /stats` | Row counts and how many frames are indexed |
-| `GET /health` | Liveness |
+| `GET /health` | Checks the database connection (503 if it is down) |
+
+CLI: `scenario-miner ingest`, `scenario-miner index [--reindex] [--batch-size N]`,
+`scenario-miner serve`.
+
+## Example queries
+
+Top results on nuScenes mini, `channel=CAM_FRONT`, as returned by the running system.
+Scores are cosine similarity. No systematic evaluation has been done yet; a qualitative
+evaluation is to come.
+
+| Query | Top-5 scenes (description) | Scores |
+| --- | --- | --- |
+| pedestrian crossing at night | scene-1094 x5 ("Night, after rain, many peds, ... jaywalker, truck, scooter") | 0.334 to 0.326 |
+| cyclist | scene-1094, scene-0916 x2 ("Parking lot, bicycle rack, parked bicycles, ..."), scene-1100, scene-0553 ("... bicycle, large truck, peds crossing crosswalk ...") | 0.270 to 0.233 |
+| construction zone | scene-0061 x5 ("Parked truck, construction, intersection, turn left, following a van") | 0.297 to 0.274 |
+| bus | scene-0553, scene-0757 x2 ("Arrive at busy intersection, bus, ..."), scene-0553, scene-1100 | 0.293 to 0.286 |
+
+Scores are low in absolute terms and close together, so results are best read as a ranking.
+The nuScenes scene descriptions are not used by search; they are only shown in results.
 
 ## Tests
 
 ```bash
-make test        # unit tests, no services needed (SQLite + in-memory vectors + a hash embedder)
-make test-all    # also runs ingest → index → search against real PostgreSQL and Weaviate
+docker compose run --rm api pytest    # real PostgreSQL + pgvector, HashEmbedder
+docker compose run --rm api ruff check .
+docker compose run --rm api pytest -m clip   # optional: needs the real CLIP weights
 ```
 
-The tests build a tiny synthetic dataset in the nuScenes table format, so they never need
-the real data. CI runs both suites with PostgreSQL and Weaviate as service containers.
+Tests run against a real PostgreSQL with pgvector (a `scenario_miner_test` database on the
+compose `db` service); there is no SQLite or in-memory vector stand-in. They build a tiny
+synthetic dataset in the nuScenes table format and use a deterministic `HashEmbedder`, so
+they need neither the real data nor CLIP weights. CI
+([workflow](.github/workflows/ci.yml)) runs lint and tests on every push with a
+`pgvector/pgvector:pg16` service container.
 
 ## Roadmap
 

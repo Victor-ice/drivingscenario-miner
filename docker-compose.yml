@@ -28,7 +28,7 @@ services:
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U miner"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U miner -d scenario_miner"]
       interval: 5s
       timeout: 5s
       retries: 10
