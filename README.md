@@ -85,21 +85,48 @@ open http://localhost:8888 and the
 CLI: `scenario-miner ingest`, `scenario-miner index [--reindex] [--batch-size N]`,
 `scenario-miner serve`.
 
-## Example queries
+## Search quality
 
-Top results on nuScenes mini, `channel=CAM_FRONT`, as returned by the running system.
-Scores are cosine similarity. No systematic evaluation has been done yet; a qualitative
-evaluation is to come.
+A small qualitative check on nuScenes mini: 8 queries, `channel=CAM_FRONT`, top 5 hits
+each, every hit judged by eye from the camera image. 40 judgements in total, by one
+person, so read this as a sanity check rather than a benchmark.
 
-| Query | Top-5 scenes (description) | Scores |
-| --- | --- | --- |
-| pedestrian crossing at night | scene-1094 x5 ("Night, after rain, many peds, ... jaywalker, truck, scooter") | 0.334 to 0.326 |
-| cyclist | scene-1094, scene-0916 x2 ("Parking lot, bicycle rack, parked bicycles, ..."), scene-1100, scene-0553 ("... bicycle, large truck, peds crossing crosswalk ...") | 0.270 to 0.233 |
-| construction zone | scene-0061 x5 ("Parked truck, construction, intersection, turn left, following a van") | 0.297 to 0.274 |
-| bus | scene-0553, scene-0757 x2 ("Arrive at busy intersection, bus, ..."), scene-0553, scene-1100 | 0.293 to 0.286 |
+| Query | Relevant in top 5 | Distinct scenes | What came back |
+| --- | --- | --- | --- |
+| construction zone | 5 / 5 | 1 | Excavator, barriers and workers at one intersection (scene-0061) |
+| a bus | 5 / 5 | 2 | City bus and a white shuttle bus at two intersections |
+| a large truck | 5 / 5 | 2 | Bucket trucks next to an articulated bus; a dump truck |
+| a parking lot | 5 / 5 | 1 | Rows of parked cars in one lot (scene-0916) |
+| an intersection with traffic lights | 5 / 5 | 1 | Signalised crossing, same intersection each time (scene-0553) |
+| rainy street | 3 / 5 | 3 | Wet, reflective roads, mostly at night; two hits are just dark roads |
+| pedestrian crossing at night | 4 / 5 night with pedestrians, 0 / 5 crossing | 1 | Night street with people on the sidewalk, nobody in the road |
+| a cyclist riding a bicycle | 0 / 5 | 4 | Parked bicycles and motorcycles, a scooter rider at night, people on a crosswalk |
 
-Scores are low in absolute terms and close together, so results are best read as a ranking.
-The nuScenes scene descriptions are not used by search; they are only shown in results.
+What this shows:
+
+- **Scene-level concepts work.** Large, image-filling things (construction, buses, trucks,
+  parking lots, intersections, night) come back right every time.
+- **Small objects and actions do not.** CLIP embeds the whole frame, so a cyclist that
+  covers a few hundred pixels barely moves the vector, and "crossing" (an action) loses to
+  "pedestrians + night" (things in the picture). These are exactly the long-tail cases the
+  project is about, which is why week 2 adds tags computed from the 3D boxes.
+- **Weather is confused with lighting.** "Rainy" pulls in wet roads but also plain night
+  scenes.
+- **The top 5 is often one scene.** Keyframes are 0.5 s apart, so neighbouring frames of
+  one scene look nearly identical and fill the list. Near-duplicate removal is on the week 3
+  roadmap.
+
+Scores are cosine similarity, between about 0.22 and 0.34 here. They are low and close
+together, as is usual for CLIP, so read them as a ranking, not a confidence. The nuScenes
+scene descriptions are not used by search; they were only used to sanity-check the hits.
+
+**Camera filter and the HNSW index.** pgvector's HNSW index applies `WHERE` filters after
+the index scan, so a filtered query can silently return fewer rows than `LIMIT`. Search sets
+`hnsw.iterative_scan = strict_order`, which keeps the scan going until enough rows pass the
+filter. Forcing the HNSW plan in psql, `channel = 'CAM_FRONT' ... LIMIT 50` returned 14 rows
+with iterative scan off and 50 with it on. At the mini split's size the planner usually
+prefers the `channel` B-tree index plus an exact sort instead, which is also correct; the
+setting matters once the table is large enough for HNSW to win.
 
 ## Tests
 
