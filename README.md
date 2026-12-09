@@ -37,32 +37,41 @@ Ingest is idempotent, and `index` only embeds frames that have no vector yet.
 
 Requires Docker.
 
-1. Download **nuScenes mini** (free account required) from
+1. Clone the repo:
+
+   ```bash
+   git clone https://github.com/Victor-ice/drivingscenario-miner.git
+   cd drivingscenario-miner
+   ```
+
+2. Download **nuScenes mini** (free account required) from
    [nuscenes.org/download](https://www.nuscenes.org/nuscenes#download) and unpack it to
    `data/nuscenes/` so that `data/nuscenes/v1.0-mini/scene.json` exists.
-2. Start the services and load the data:
+3. Start the services and load the data:
 
-```bash
-git clone https://github.com/Victor-ice/drivingscenario-miner.git
-cd drivingscenario-miner
-docker compose up -d --build
-docker compose run --rm api scenario-miner ingest   # metadata into PostgreSQL
-docker compose run --rm api scenario-miner index    # CLIP embeddings into pgvector
-```
+   ```bash
+   docker compose up -d --build
+   docker compose run --rm api scenario-miner ingest   # metadata into PostgreSQL
+   docker compose run --rm api scenario-miner index    # CLIP embeddings into pgvector
+   ```
 
-On the mini split, ingest loads 10 scenes, 404 samples, 2,424 camera frames and 18,538
-boxes. Indexing all frames with CLIP on a CPU takes several minutes (model weights are
-cached in a Docker volume after the first download).
+   On the mini split, ingest loads 10 scenes, 404 samples, 2,424 camera frames and 18,538
+   boxes. Indexing all frames with CLIP on a CPU takes several minutes (model weights are
+   cached in a Docker volume after the first download).
 
-3. Search (the API is on http://localhost:8000, docs at `/docs`):
+4. Search (the API is on http://localhost:8000, docs at `/docs`):
 
-```bash
-curl "http://localhost:8000/search?q=pedestrian+crossing+at+night&channel=CAM_FRONT&limit=5"
-```
+   ```bash
+   curl "http://localhost:8000/search?q=pedestrian+crossing+at+night&channel=CAM_FRONT&limit=5"
+   ```
 
-Each hit returns the scene name and description, camera, similarity score (cosine), a link
-to the image, and object counts from the 3D boxes at that moment, for example
-`{"vehicle": 21, "pedestrian": 10}`.
+   Each hit returns the scene name and description, camera, similarity score (cosine), a
+   link to the image, and object counts from the 3D boxes at that moment, for example
+   `{"vehicle": 21, "pedestrian": 10, ...}` (an excerpt; other object groups appear too).
+
+Optional: explore CLIP in Jupyter with `docker compose --profile notebook up notebook`, then
+open http://localhost:8888 and the
+[CLIP playground notebook](notebooks/01_clip_playground.ipynb).
 
 ## API
 
