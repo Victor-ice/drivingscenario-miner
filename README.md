@@ -31,7 +31,9 @@ camera keyframes     ──▶ CLIP   ──▶ pgvector     frames.embedding, 5
 | API | FastAPI | Typed responses, OpenAPI docs at `/docs` |
 | Runtime | Docker Compose | `db`, `api` and an optional Jupyter `notebook` service |
 
-Ingest is idempotent, and `index` only embeds frames that have no vector yet.
+Ingest is idempotent, and `index` only embeds frames that have no vector yet. The reasoning
+behind each choice, with alternatives and trade-offs, is in
+[docs/design-decisions.md](docs/design-decisions.md).
 
 ## Quick start
 
