@@ -26,7 +26,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./docker/initdb:/docker-entrypoint-initdb.d:ro
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U miner -d scenario_miner"]
       interval: 5s
@@ -36,14 +36,14 @@ services:
   api:
     <<: *app
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   notebook:
     <<: *app
     profiles: [notebook]
     command: jupyter lab --ip 0.0.0.0 --port 8888 --no-browser --allow-root --IdentityProvider.token=''
     ports:
-      - "8888:8888"
+      - "127.0.0.1:8888:8888"
 
 volumes:
   pgdata:

@@ -1,5 +1,6 @@
 """FastAPI app: text search over indexed driving frames."""
 
+import logging
 import threading
 from pathlib import Path
 from typing import Annotated, Literal
@@ -10,9 +11,11 @@ from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import Session
 
 from scenario_miner.config import get_settings
-from scenario_miner.db import Annotation, Frame, Sample, Scene, make_engine
+from scenario_miner.db import Annotation, Frame, Sample, Scene, init_db, make_engine
 from scenario_miner.embedder import Embedder, get_embedder
 from scenario_miner.search import SearchHit, search_frames
+
+logger = logging.getLogger(__name__)
 
 Channel = Literal[
     "CAM_FRONT",
@@ -44,7 +47,11 @@ def create_app(
         if state["engine"] is None:
             with lock:
                 if state["engine"] is None:
-                    state["engine"] = make_engine(get_settings().database_url)
+                    # Our own engine: make sure the schema exists (idempotent), so /search
+                    # and /stats work before the first `ingest`. Injected engines are left alone.
+                    new_engine = make_engine(get_settings().database_url)
+                    init_db(new_engine)
+                    state["engine"] = new_engine
         return state["engine"]
 
     def get_emb() -> Embedder:
@@ -63,6 +70,7 @@ def create_app(
             with get_engine().connect() as conn:
                 conn.execute(text("SELECT 1"))
         except Exception:
+            logger.warning("health check failed", exc_info=True)
             return JSONResponse({"status": "unavailable"}, status_code=503)
         return {"status": "ok"}
 

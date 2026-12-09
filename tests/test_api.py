@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -7,7 +9,7 @@ from typer.testing import CliRunner
 from scenario_miner.api import create_app
 from scenario_miner.cli import app as cli_app
 from scenario_miner.config import get_settings
-from scenario_miner.db import Frame, make_engine
+from scenario_miner.db import Base, Frame, make_engine
 from scenario_miner.embedder import HashEmbedder
 from scenario_miner.index import index_frames
 from scenario_miner.ingest import ingest
@@ -88,3 +90,30 @@ def test_cli_ingest_missing_root(tmp_path, monkeypatch):
         get_settings.cache_clear()
     assert result.exit_code == 1
     assert "nope" in result.output
+
+
+def test_cli_index_missing_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUSCENES_ROOT", str(tmp_path / "nope"))
+    get_settings.cache_clear()
+    try:
+        result = CliRunner().invoke(cli_app, ["index"])
+    finally:
+        get_settings.cache_clear()
+    assert result.exit_code == 1
+    assert "nope" in result.output
+
+
+def test_app_creates_schema_on_first_use(engine, monkeypatch):
+    # Empty database, no tables: an app that builds its own engine must create them.
+    Base.metadata.drop_all(engine)
+    monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
+    get_settings.cache_clear()
+    try:
+        client = TestClient(create_app(embedder=HashEmbedder()))
+        stats = client.get("/stats")
+        search = client.get("/search", params={"q": "night"})
+    finally:
+        get_settings.cache_clear()
+    assert stats.status_code == 200
+    assert set(stats.json().values()) == {0}
+    assert search.json() == []

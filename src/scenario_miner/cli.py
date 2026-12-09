@@ -44,6 +44,9 @@ def index(
     from scenario_miner.index import index_frames
 
     settings = get_settings()
+    if not settings.nuscenes_root.is_dir():
+        typer.echo(f"error: nuScenes data root not found: {settings.nuscenes_root}", err=True)
+        raise typer.Exit(1)
     engine = make_engine(settings.database_url)
     init_db(engine)
     embedder = get_embedder(settings.embedder)
