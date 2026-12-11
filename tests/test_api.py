@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 from scenario_miner.api import create_app
 from scenario_miner.cli import app as cli_app
 from scenario_miner.config import get_settings
-from scenario_miner.db import Base, Frame, make_engine
+from scenario_miner.db import Base, Frame, Tag, make_engine
 from scenario_miner.embedder import HashEmbedder
 from scenario_miner.index import index_frames
 from scenario_miner.ingest import ingest
@@ -44,7 +44,7 @@ def test_search_shape(client):
     assert 0 < len(hits) <= 10
     assert set(hits[0]) == {
         "frame_token", "scene_name", "scene_description", "channel",
-        "timestamp", "score", "image_url", "object_counts",
+        "timestamp", "score", "image_url", "object_counts", "tags",
     }  # fmt: skip
 
 
@@ -117,3 +117,43 @@ def test_app_creates_schema_on_first_use(engine, monkeypatch):
     assert stats.status_code == 200
     assert set(stats.json().values()) == {0}
     assert search.json() == []
+
+
+def _add_tags(engine, rows):
+    with Session(engine) as s:
+        for sample, tag in rows:
+            s.add(Tag(sample_token=sample, tag=tag, source="rules", version="t"))
+        s.commit()
+
+
+def test_unknown_tag_returns_empty(client):
+    assert client.get("/search", params={"q": "car", "tags": ["nope"]}).json() == []
+
+
+def test_tags_before_tagging(client):
+    assert client.get("/scenarios", params={"tags": ["cyclist"]}).json() == []
+
+
+def test_scenarios_needs_a_tag(client):
+    assert client.get("/scenarios").status_code == 422
+    assert client.get("/scenarios", params={"tags": ["a"], "limit": 201}).status_code == 422
+
+
+def test_scenarios_browse_and_tags_endpoint(client, engine):
+    _add_tags(engine, [("sample-1-1", "a"), ("sample-1-1", "b"), ("sample-1-2", "a")])
+    hits = client.get("/scenarios", params={"tags": ["a", "b"], "channel": "CAM_FRONT"}).json()
+    assert len(hits) == 1 and hits[0]["score"] is None and hits[0]["tags"] == ["a", "b"]
+    assert [t["tag"] for t in client.get("/tags").json()] == ["a", "b"]
+
+
+def test_hit_lists_its_tags(client, engine):
+    _add_tags(engine, [("sample-1-1", "b"), ("sample-1-1", "a")])
+    hits = client.get("/search", params={"q": "car", "limit": 8}).json()
+    assert {h["frame_token"]: h["tags"] for h in hits if h["tags"]}
+    assert all(h["tags"] in (["a", "b"], []) for h in hits)
+    assert any(h["tags"] == ["a", "b"] for h in hits)
+    assert isinstance(hits[0]["score"], float)
+
+
+def test_coverage_endpoint(client):
+    assert client.get("/coverage").json()["total_samples"] == 4

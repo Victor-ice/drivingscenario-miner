@@ -11,9 +11,10 @@ from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import Session
 
 from scenario_miner.config import get_settings
+from scenario_miner.coverage import coverage_report, tag_counts
 from scenario_miner.db import Annotation, Frame, Sample, Scene, init_db, make_engine
 from scenario_miner.embedder import Embedder, get_embedder
-from scenario_miner.search import SearchHit, search_frames
+from scenario_miner.search import SearchHit, browse_frames, search_frames
 
 logger = logging.getLogger(__name__)
 
@@ -79,11 +80,28 @@ def create_app(
         q: Annotated[str, Query()],
         limit: Annotated[int, Query(ge=1, le=50)] = 10,
         channel: Channel | None = None,
+        tags: Annotated[list[str], Query()] = [],  # noqa: B006 - FastAPI copies the default
     ) -> list[SearchHit]:
         q = q.strip()
         if not q:
             raise HTTPException(status_code=422, detail="q must not be blank")
-        return search_frames(get_engine(), get_emb().embed_text(q), limit, channel)
+        return search_frames(get_engine(), get_emb().embed_text(q), limit, channel, tags)
+
+    @app.get("/scenarios")
+    def scenarios(
+        tags: Annotated[list[str], Query(min_length=1)],
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        channel: Channel | None = None,
+    ) -> list[SearchHit]:
+        return browse_frames(get_engine(), tags, limit, channel)
+
+    @app.get("/tags")
+    def tags_endpoint() -> list[dict]:
+        return tag_counts(get_engine())
+
+    @app.get("/coverage")
+    def coverage() -> dict:
+        return coverage_report(get_engine())
 
     @app.get("/frames/{token}/image")
     def frame_image(token: str) -> FileResponse:

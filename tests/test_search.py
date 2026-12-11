@@ -3,12 +3,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from scenario_miner.db import Frame
+from scenario_miner.db import Frame, Tag
 from scenario_miner.embedder import HashEmbedder
 from scenario_miner.index import index_frames
 from scenario_miner.ingest import ingest
 from scenario_miner.nuscenes import load_tables
-from scenario_miner.search import search_frames
+from scenario_miner.search import browse_frames, search_frames
 
 
 @pytest.fixture
@@ -66,3 +66,22 @@ def test_object_counts(indexed):
 
 def test_no_embeddings_returns_empty(ingested):
     assert search_frames(ingested, HashEmbedder().embed_text("night"), limit=5) == []
+
+
+def test_search_requires_all_tags(indexed):
+    with Session(indexed) as s:
+        for sample, tag in [("sample-1-1", "a"), ("sample-1-1", "b"), ("sample-1-2", "a")]:
+            s.add(Tag(sample_token=sample, tag=tag, source="rules", version="t"))
+        s.commit()
+        sample_of = dict(s.execute(select(Frame.token, Frame.sample_token)).all())
+    vec = HashEmbedder().embed_text("car")
+    both = search_frames(indexed, vec, limit=20, tags=["a", "b"])
+    assert both and {sample_of[h.frame_token] for h in both} == {"sample-1-1"}
+    assert all(h.tags == ["a", "b"] for h in both)
+    one = search_frames(indexed, vec, limit=20, tags=["a"])
+    assert {sample_of[h.frame_token] for h in one} == {"sample-1-1", "sample-1-2"}
+    browsed = browse_frames(indexed, ["a"], limit=50)
+    assert {sample_of[h.frame_token] for h in browsed} == {"sample-1-1", "sample-1-2"}
+    assert all(h.score is None for h in browsed)
+    keys = [(h.scene_name, h.timestamp) for h in browsed]
+    assert keys == sorted(keys)
