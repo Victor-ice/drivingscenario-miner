@@ -259,6 +259,9 @@ def make_can_bus(
     seconds: float,
     speed_mps: float,
     decel_at: float | None,
+    yaw_rate_dps: float = 0.0,
+    left_signal: int = 0,
+    right_signal: int = 0,
 ) -> None:
     """Write synthetic vehicle_monitor (2 Hz, km/h, deg/s) and zoe_veh_info (100 Hz, m/s^2).
 
@@ -279,11 +282,11 @@ def make_can_bus(
         {
             "utime": t0 + int(k * 500_000),
             "vehicle_speed": speed_at(k * 0.5) * 3.6,
-            "yaw_rate": 0.0,
+            "yaw_rate": yaw_rate_dps,
             "brake": 3 if braking(k * 0.5) else 0,
             "brake_switch": 4 if braking(k * 0.5) else 1,
-            "left_signal": 0,
-            "right_signal": 0,
+            "left_signal": left_signal,
+            "right_signal": right_signal,
         }
         for k in range(int(seconds * 2) + 1)
     ]
