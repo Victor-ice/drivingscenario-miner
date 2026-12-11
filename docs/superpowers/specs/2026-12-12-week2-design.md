@@ -156,7 +156,7 @@ idempotent), stamping `version`.
 | | `cut_in` | A vehicle-group box track (same `instance_token`) that, within the last 3 s (≤ 6 samples), had \|y\| > 2.0 m and now has \|y\| ≤ 1.0 m, with 0 < x ≤ 30 m, and is not stationary (attribute not `vehicle.parked`). |
 | Pedestrians | `pedestrian_in_path` | A pedestrian-group box centre with 0 < x ≤ 20 m and \|y\| ≤ 2.5 m. |
 | | `pedestrian_on_crosswalk` | A pedestrian-group box centre inside a `ped_crossing` polygon within 30 m of the ego. |
-| | `cyclist` | A box with attribute `cycle.with_rider` within 30 m of the ego. |
+| | `cyclist` | A `vehicle.bicycle` box with attribute `cycle.with_rider` within 30 m of the ego. (Amended 2026-12-12: nuScenes also gives ridden motorcycles `cycle.with_rider`; those count as motor vehicles, not cyclists.) |
 | Congestion | `congestion` | `speed_mps < 2.0`, no stop line within 15 m ahead, and ≥ 3 vehicle-group box centres with 0 < x ≤ 30 m and \|y\| ≤ 5.5 m. |
 | Ego driving | `hard_braking` | `long_accel_min ≤ −3.0 m/s²` and `brake_pressed`. |
 | | `turning_left` / `turning_right` | \|`yaw_rate`\| ≥ 0.1 rad/s (≈ 6°/s) and speed ≥ 1 m/s; sign gives the side. |
