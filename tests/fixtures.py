@@ -209,7 +209,7 @@ def make_dataset(root: Path) -> Path:
     return root
 
 
-def make_city_map(path: Path) -> Path:
+def make_city_map(path: Path, lane_on_connector: bool = False) -> Path:
     """Write a tiny map expansion JSON (intersection, lanes, crossing, stop line, car park)."""
     nodes: list[dict] = []
     polygons: list[dict] = []
@@ -225,17 +225,20 @@ def make_city_map(path: Path) -> Path:
     def layer(name: str, *box: float, **extra) -> dict:
         return {"token": name, "polygon_token": poly(name, *box), **extra}
 
+    lane_boxes = [
+        ("lane-a", 20, 60, 0, 3.5),
+        ("lane-b", 20, 60, 3.5, 7),
+        ("lane-c", 60, 100, 0, 3.5),
+    ]
+    if lane_on_connector:  # a lane under the intersection's connector (not a real junction)
+        lane_boxes.append(("lane-x", -1, 1, -1, 1))
     data = {
         "version": "1.3",
         "road_segment": [
             layer("road-x", -10, 10, -10, 10, is_intersection=True),
             layer("road-y", 20, 100, 0, 7, is_intersection=False),
         ],
-        "lane": [
-            layer("lane-a", 20, 60, 0, 3.5, lane_type="CAR"),
-            layer("lane-b", 20, 60, 3.5, 7, lane_type="CAR"),
-            layer("lane-c", 60, 100, 0, 3.5, lane_type="CAR"),
-        ],
+        "lane": [layer(n, *b, lane_type="CAR") for n, *b in lane_boxes],
         "lane_connector": [layer("conn-1", -5, 5, -5, 5)],
         "ped_crossing": [layer("ped-1", 12, 16, -10, 10)],
         "stop_line": [layer("stop-1", 18, 19, 0, 3.5, stop_line_type="STOP_SIGN")],

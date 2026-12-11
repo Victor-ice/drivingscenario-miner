@@ -51,6 +51,20 @@ def test_pedestrian_behind():
     assert RULES["pedestrian_in_path"](ctx(boxes=[ped(x=-5, y=0)])) is None
 
 
+def test_motorcycle_rider_is_not_a_cyclist():
+    moto = Box("m", "vehicle.motorcycle", "vehicle", ["cycle.with_rider"], 5, 0, 5, 0)
+    assert RULES["cyclist"](ctx(boxes=[moto])) is None
+
+
+def test_detail_reports_nearest_box():
+    far, near = ped(x=15, y=0), ped(x=5, y=0)
+    far.instance_token, near.instance_token = "a-far", "z-near"
+    assert RULES["pedestrian_in_path"](ctx(boxes=[far, near]))["instance"] == "z-near"
+    b1, b2 = bike(["cycle.with_rider"]), bike(["cycle.with_rider"])
+    b1.instance_token, b1.x, b2.instance_token, b2.x = "a-far", 20, "z-near", 4
+    assert RULES["cyclist"](ctx(boxes=[b1, b2]))["instance"] == "z-near"
+
+
 def test_cyclist_needs_rider():
     assert RULES["cyclist"](ctx(boxes=[bike(["cycle.without_rider"])])) is None
     assert RULES["cyclist"](ctx(boxes=[bike(["cycle.with_rider"])])) is not None
@@ -98,9 +112,22 @@ def test_rain_from_description():
     assert RULES["rain"](ctx()) is None
 
 
+def test_rain_needs_a_whole_word():
+    for text in ("Train station", "Rough terrain", "Sunny"):
+        assert RULES["rain"](ctx(scene_description=text)) is None
+    assert RULES["rain"](ctx(scene_description="Rainy, wet roads")) is not None
+
+
 def test_crosswalk_uses_map(city):
     assert RULES["pedestrian_on_crosswalk"](ctx(city=city, boxes=[ped(gx=14, gy=0)])) is not None
     assert RULES["pedestrian_on_crosswalk"](ctx(city=city, boxes=[ped(gx=30, gy=0)])) is None
+
+
+def test_crosswalk_ignores_pedestrians_over_30m_away(city):
+    far = ped(x=31, y=0, gx=14, gy=0)  # inside the crossing (x 12..16) but 31 m from the ego
+    assert RULES["pedestrian_on_crosswalk"](ctx(city=city, ego_x=-17.0, boxes=[far])) is None
+    near = ped(x=29, y=0, gx=14, gy=0)
+    assert RULES["pedestrian_on_crosswalk"](ctx(city=city, ego_x=-15.0, boxes=[near])) is not None
 
 
 def test_intersection_needs_connector_and_no_lane(city):
@@ -112,14 +139,10 @@ def test_intersection_needs_connector_and_no_lane(city):
     assert RULES["at_intersection"](ctx(city=city, ego_x=40.0, ego_y=1.0)) is None
 
 
-def test_intersection_on_a_lane_is_not_tagged(city):
-    # make the connector overlap lane-a's area: on connector and in segment, but on a lane
-    from shapely.geometry import box
-
-    city._layers["lane"].geoms[0] = box(-1, -1, 1, 1)
-    city._layers["lane"].tree = type(city._layers["lane"].tree)(city._layers["lane"].geoms)
-    assert city.lane_at(0, 0) is not None and city.on_lane_connector(0, 0)
-    assert RULES["at_intersection"](ctx(city=city, ego_x=0.0, ego_y=0.0)) is None
+def test_intersection_on_a_lane_is_not_tagged(tmp_path):
+    busy = CityMap.from_file(make_city_map(tmp_path / "busy.json", lane_on_connector=True))
+    assert busy.lane_at(0, 0) is not None and busy.on_lane_connector(0, 0)
+    assert RULES["at_intersection"](ctx(city=busy, ego_x=0.0, ego_y=0.0)) is None
 
 
 def test_is_motor_vehicle():

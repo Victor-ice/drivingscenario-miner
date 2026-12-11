@@ -55,6 +55,7 @@ class SampleContext:
     city: CityMap | None
     past: list["SampleContext"] = field(default_factory=list)  # earlier samples, oldest first
     front_brightness: float | None = None
+    has_heading: bool = True  # False when ego_yaw is unknown: boxes cannot be placed, so none
 
 
 def _boxes(annotations: list[Annotation], ego_x: float, ego_y: float, ego_yaw: float) -> list[Box]:
@@ -101,7 +102,8 @@ def build_contexts(engine: Engine, data_root: Path) -> list[SampleContext]:
             scene_ctxs: list[SampleContext] = []
             for s, state in zip(samples, states, strict=True):
                 sample_anns = sorted(anns[s.token], key=lambda a: a.token)
-                yaw = s.ego_yaw if s.ego_yaw is not None else 0.0
+                has_heading = s.ego_yaw is not None
+                yaw = s.ego_yaw if has_heading else 0.0
                 ctx = SampleContext(
                     sample_token=s.token,
                     scene_name=scene.name,
@@ -111,8 +113,9 @@ def build_contexts(engine: Engine, data_root: Path) -> list[SampleContext]:
                     ego_y=s.ego_y,
                     ego_yaw=yaw,
                     ego=state,
-                    boxes=_boxes(sample_anns, s.ego_x, s.ego_y, yaw),
+                    boxes=_boxes(sample_anns, s.ego_x, s.ego_y, yaw) if has_heading else [],
                     city=city,
+                    has_heading=has_heading,
                 )
                 window_us = int(HISTORY_SECONDS * 1_000_000)
                 ctx.past = [p for p in scene_ctxs if ctx.timestamp - p.timestamp <= window_us]

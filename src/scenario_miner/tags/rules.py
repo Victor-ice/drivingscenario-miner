@@ -5,14 +5,22 @@ has no CAN data; map rules return None when the scene's city has no map.
 """
 
 import math
+import re
 from collections.abc import Callable
 
 from shapely.geometry import Point
 
 from scenario_miner.tags import thresholds as T
-from scenario_miner.tags.context import SampleContext
+from scenario_miner.tags.context import Box, SampleContext
 
 Rule = Callable[[SampleContext], dict | None]
+
+
+def _nearest_detail(boxes: list[Box]) -> dict | None:
+    if not boxes:
+        return None
+    b = min(boxes, key=lambda b: (math.hypot(b.x, b.y), b.instance_token))
+    return {"instance": b.instance_token, "x": round(b.x, 2), "y": round(b.y, 2)}
 
 
 def at_intersection(ctx: SampleContext) -> dict | None:
@@ -28,10 +36,12 @@ def at_intersection(ctx: SampleContext) -> dict | None:
 
 
 def pedestrian_in_path(ctx: SampleContext) -> dict | None:
-    for b in ctx.boxes:
-        if b.group == "pedestrian" and 0 < b.x <= T.PED_PATH_X_MAX and abs(b.y) <= T.PED_PATH_Y_MAX:
-            return {"instance": b.instance_token, "x": round(b.x, 2), "y": round(b.y, 2)}
-    return None
+    hits = [
+        b
+        for b in ctx.boxes
+        if b.group == "pedestrian" and 0 < b.x <= T.PED_PATH_X_MAX and abs(b.y) <= T.PED_PATH_Y_MAX
+    ]
+    return _nearest_detail(hits)
 
 
 def pedestrian_on_crosswalk(ctx: SampleContext) -> dict | None:
@@ -47,10 +57,14 @@ def pedestrian_on_crosswalk(ctx: SampleContext) -> dict | None:
 
 
 def cyclist(ctx: SampleContext) -> dict | None:
-    for b in ctx.boxes:
-        if "cycle.with_rider" in b.attributes and math.hypot(b.x, b.y) <= T.NEAR_RADIUS:
-            return {"instance": b.instance_token, "x": round(b.x, 2), "y": round(b.y, 2)}
-    return None
+    hits = [
+        b
+        for b in ctx.boxes
+        if b.category == "vehicle.bicycle"
+        and "cycle.with_rider" in b.attributes
+        and math.hypot(b.x, b.y) <= T.NEAR_RADIUS
+    ]
+    return _nearest_detail(hits)
 
 
 def stopped(ctx: SampleContext) -> dict | None:
@@ -88,7 +102,7 @@ def hard_braking(ctx: SampleContext) -> dict | None:
 
 
 def rain(ctx: SampleContext) -> dict | None:
-    if "rain" in ctx.scene_description.lower():
+    if re.search(r"\brain", ctx.scene_description, re.IGNORECASE):
         return {"description": ctx.scene_description}
     return None
 

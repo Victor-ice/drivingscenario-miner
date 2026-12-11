@@ -1,8 +1,15 @@
-from sqlalchemy import text
+import logging
+import math
 
+from sqlalchemy import text
+from typer.testing import CliRunner
+
+from scenario_miner.cli import app as cli_app
+from scenario_miner.config import get_settings
 from scenario_miner.ingest import ingest
 from scenario_miner.nuscenes import load_tables
 from scenario_miner.tagging import run_tagging
+from scenario_miner.tags.context import build_contexts
 from tests.fixtures import make_can_bus, make_city_map
 
 T0 = 1_532_402_927_000_000
@@ -57,3 +64,85 @@ def test_ingest_after_tagging_keeps_tags(engine, dataset_root):
     first = _tags(engine)
     ingest(engine, tables)
     assert _tags(engine) == first
+
+
+def _add_pedestrian(engine, sample_token, x, y):
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO annotations (token, sample_token, category, category_group,"
+                " instance_token, x, y, z, attributes) VALUES ('ann-extra', :s,"
+                " 'human.pedestrian.adult', 'pedestrian', 'inst-extra', :x, :y, 0, '{}')"
+            ),
+            {"s": sample_token, "x": x, "y": y},
+        )
+
+
+def test_scene_without_can_or_map_still_gets_box_tags(engine, dataset_root):
+    _setup(engine, dataset_root)
+    _add_pedestrian(engine, "sample-2-1", 40.0, 40.0)  # ego at (30, 40): 10 m ahead
+    run_tagging(engine, dataset_root)
+    by_sample: dict[str, set[str]] = {}
+    for token, tag, *_ in _tags(engine):
+        by_sample.setdefault(token, set()).add(tag)
+    assert "pedestrian_in_path" in by_sample["sample-2-1"]
+    scene2 = by_sample["sample-2-1"] | by_sample.get("sample-2-2", set())
+    assert not scene2 & {"stopped", "hard_braking", "turning_left", "turning_right"}
+    assert not scene2 & {"at_intersection", "pedestrian_on_crosswalk"}  # no map for boston
+
+
+def test_non_zero_ego_yaw_puts_left_box_at_positive_y(engine, dataset_root):
+    _setup(engine, dataset_root)
+    with engine.begin() as conn:
+        # ego at (10, 20) now faces +y, so its left is -x
+        conn.execute(
+            text("UPDATE samples SET ego_yaw = :y WHERE token = 'sample-1-1'"), {"y": math.pi / 2}
+        )
+        conn.execute(
+            text("UPDATE annotations SET x = 5, y = 20 WHERE category_group = 'pedestrian'")
+        )
+    ctx = next(c for c in build_contexts(engine, dataset_root) if c.sample_token == "sample-1-1")
+    box = next(b for b in ctx.boxes if b.group == "pedestrian")
+    assert abs(box.x) < 1e-6 and abs(box.y - 5.0) < 1e-6
+
+
+def test_null_ego_yaw_gives_no_boxes_and_a_warning(engine, dataset_root, caplog):
+    _setup(engine, dataset_root)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE samples SET ego_yaw = NULL WHERE token = 'sample-1-1'"))
+    with caplog.at_level(logging.WARNING):
+        run_tagging(engine, dataset_root)
+    assert "1 samples have no ego heading" in caplog.text
+    assert ("sample-1-1", "pedestrian_in_path") not in {(r[0], r[1]) for r in _tags(engine)}
+    ctx = next(c for c in build_contexts(engine, dataset_root) if c.sample_token == "sample-1-1")
+    assert ctx.boxes == []
+
+
+def test_past_window(engine, dataset_root):
+    _setup(engine, dataset_root)
+    t12 = T0 + 1_000_000  # timestamp of sample-1-2
+    with engine.begin() as conn:
+        for token, ts in (("old-out", t12 - 3_500_000), ("old-edge", t12 - 3_000_000)):
+            conn.execute(
+                text(
+                    "INSERT INTO samples (token, scene_token, timestamp, ego_x, ego_y, ego_z,"
+                    " ego_yaw) VALUES (:t, 'scene-tok-1', :ts, 0, 0, 0, 0)"
+                ),
+                {"t": token, "ts": ts},
+            )
+    ctxs = {c.sample_token: c for c in build_contexts(engine, dataset_root)}
+    assert [p.sample_token for p in ctxs["sample-1-2"].past] == ["old-edge", "sample-1-1"]
+    assert ctxs["old-out"].past == []
+    assert all(p.scene_name == c.scene_name for c in ctxs.values() for p in c.past)
+    assert ctxs["sample-2-2"].past == [ctxs["sample-2-1"]]
+
+
+def test_cli_tag_missing_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUSCENES_ROOT", str(tmp_path / "nope"))
+    get_settings.cache_clear()
+    try:
+        result = CliRunner().invoke(cli_app, ["tag"])
+    finally:
+        get_settings.cache_clear()
+    assert result.exit_code == 1
+    assert "nope" in result.output
