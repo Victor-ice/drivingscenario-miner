@@ -158,3 +158,96 @@ New entries are added as the project grows.
 - CPU-only PyTorch is installed from PyTorch's CPU index, which keeps the image far smaller
   than the default CUDA build.
 - CLIP weights are cached in a Docker volume, so they download once.
+
+## Scenario tags (week 2, decided; measurements added as they are made)
+
+### Rule-based tags from map + ego signals + boxes, before any AI-model tags
+
+- **Decision:** week 2 tags every sample with rules that join three sources: the HD map
+  (nuScenes map expansion), the ego car's own signals (CAN bus: speed, brake, yaw rate, turn
+  signals, acceleration) and the labelled 3D boxes. Tags from a vision-language model come
+  in week 4.
+- **Why:** last week's evaluation showed CLIP misses small objects and actions (cyclist 0/5,
+  pedestrian actually crossing 0/5). The answers are already in the data: the box labels say
+  `cycle.with_rider`, the map says where crosswalks and intersections are, CAN says when we
+  braked. Rules are cheap, deterministic, and explainable line by line. Doing them first
+  also gives week 4 something to measure the VLM against.
+- **Trade-off:** rules only find what someone thought to write a rule for, and depend on
+  labelled boxes that a raw fleet log wouldn't have. That's the case for VLM tags later.
+- **Say it:** "I derive scenario attributes by joining map, ego signals and detections, the
+  attributes the labels don't contain, and keep model-based tagging for where rules can't
+  reach."
+
+### Taxonomy mirrors the situations AV teams curate for
+
+- **Decision:** tags grouped as intersection (`at_intersection`, `first_in_line`), lane
+  change / cut-in, pedestrian interaction (`pedestrian_in_path`, `pedestrian_on_crosswalk`,
+  `cyclist`), congestion, ego driving (`hard_braking`, turning, `stopped`) and conditions
+  (`night`, `rain`). Each has a written rule and thresholds in `docs/taxonomy.md`.
+- **Why:** these are the situations end-to-end driving teams balance training data across.
+  `first_in_line` (stopped at a stop line with no car in front) is the kind of attribute
+  that exists in no label and needs map + pose + boxes together.
+- **Trade-off:** thresholds (e.g. hard braking at −3 m/s², pedestrian corridor ±2.5 m by
+  20 m) are starting points; each is checked by eye on real frames, and only adjusted once,
+  with the reason recorded. `rain` rests on one scene description and is marked weak.
+
+### Download the map and CAN expansions instead of guessing
+
+- **Decision:** use nuScenes' free map expansion (lanes, intersections, crosswalks, stop
+  lines as shapes) and CAN bus expansion (vehicle signals up to ~100 Hz).
+- **Why:** without the map, "intersection" can only be guessed from the car turning and
+  lane changes can't be detected at all; without CAN, braking is estimated from positions
+  every 0.5 s. Both are listed skills in the target posting ("HD map structures", "CAN").
+- **Trade-off:** two extra downloads (~430 MB map, ~1.8 GB CAN) and readers for two more
+  formats. Some nuScenes scenes have gaps in CAN; those samples simply get no CAN-based
+  tags, and the report counts them.
+
+### Python + Shapely with our own map reader (not the devkit, not PostGIS)
+
+- **Decision:** read the map JSON ourselves (nodes → polygons with holes), use Shapely for
+  point-in-polygon and nearby-shape queries, NumPy for box tracks and CAN, and store the
+  results in Postgres.
+- **Alternatives:** the nuScenes devkit (less code, but a heavy dependency that hides the
+  data model, reversing a week 1 decision); PostGIS (spatial SQL inside the database, but a
+  different DB image and the time-series rules like cut-in and braking still need Python).
+- **Say it:** "The map is just nodes and polygons in JSON; reading it myself took about 50
+  lines and means I can explain every join."
+
+### Tags per sample, in one long `tags` table
+
+- **Decision:** a tag attaches to a sample (one moment, every 0.5 s), stored as rows
+  `(sample_token, tag, source, version, detail)`, not one boolean column per tag.
+- **Why:** per-sample tags plug straight into search as filters ("bus" + `at_intersection`)
+  and into SQL counts. The long table means a new tag needs no schema change, `source` lets
+  VLM tags sit next to rule tags in week 4, `version` sets up week 3's dataset versioning,
+  and `detail` stores the numbers that fired the rule, so every tag can be audited.
+- **Trade-off:** real scenarios have duration (a cut-in lasts seconds). Per-sample tags mark
+  the moments inside it; grouping them into events with start and end is deliberately left
+  for later.
+- **Say it:** "Tags are long-format rows with source and version, so rules, models and
+  re-runs coexist and every tag carries the evidence that produced it."
+
+### All geometry in the ego frame
+
+- **Decision:** every rule works in the car's own frame (x forward, y left, metres), with one
+  helper converting global box and map coordinates using the ego pose.
+- **Why:** "in our path" and "ahead of us" are simple comparisons in that frame
+  (`0 < x ≤ 20 and |y| ≤ 2.5`) and identical in every city.
+
+### Redundancy is measured, not removed, in week 2
+
+- **Decision:** store the CLIP similarity of each frame to the previous keyframe of the same
+  camera, and report its distribution; deletion waits for week 3's dataset builds.
+- **Why:** last week's top-5 results were often one scene repeated. Measuring first means
+  the dedup threshold in week 3 is chosen from data, not guessed.
+
+### Streamlit UI that only talks to the API
+
+- **Decision:** a separate `ui` Compose service in Streamlit (Python, no JavaScript) with a
+  Search page and a Coverage dashboard; it calls the FastAPI endpoints and never the
+  database.
+- **Why:** the owner can read every line of it, "dashboards" is in the target posting, and
+  keeping the API as the single access layer means the UI can't drift from what the API
+  tests cover.
+- **Trade-off:** Streamlit reruns the script on every click and isn't built for large
+  production apps; fine for an internal analysis tool.
