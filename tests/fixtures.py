@@ -207,3 +207,46 @@ def make_dataset(root: Path) -> Path:
     }.items():
         _write(table_dir / f"{name}.json", rows)
     return root
+
+
+def make_city_map(path: Path) -> Path:
+    """Write a tiny map expansion JSON (intersection, lanes, crossing, stop line, car park)."""
+    nodes: list[dict] = []
+    polygons: list[dict] = []
+
+    def poly(name: str, x0: float, x1: float, y0: float, y1: float) -> str:
+        toks = []
+        for i, (x, y) in enumerate([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]):
+            nodes.append({"token": f"{name}-n{i}", "x": x, "y": y})
+            toks.append(f"{name}-n{i}")
+        polygons.append({"token": f"{name}-poly", "exterior_node_tokens": toks, "holes": []})
+        return f"{name}-poly"
+
+    def layer(name: str, *box: float, **extra) -> dict:
+        return {"token": name, "polygon_token": poly(name, *box), **extra}
+
+    data = {
+        "version": "1.3",
+        "road_segment": [
+            layer("road-x", -10, 10, -10, 10, is_intersection=True),
+            layer("road-y", 20, 100, 0, 7, is_intersection=False),
+        ],
+        "lane": [
+            layer("lane-a", 20, 60, 0, 3.5, lane_type="CAR"),
+            layer("lane-b", 20, 60, 3.5, 7, lane_type="CAR"),
+            layer("lane-c", 60, 100, 0, 3.5, lane_type="CAR"),
+        ],
+        "lane_connector": [],
+        "ped_crossing": [layer("ped-1", 12, 16, -10, 10)],
+        "stop_line": [layer("stop-1", 18, 19, 0, 3.5, stop_line_type="STOP_SIGN")],
+        "carpark_area": [layer("park-1", -100, -80, -10, 10)],
+        "node": nodes,
+        "polygon": polygons,
+        "connectivity": {
+            "lane-a": {"incoming": [], "outgoing": ["lane-c"]},
+            "lane-b": {"incoming": [], "outgoing": []},
+            "lane-c": {"incoming": ["lane-a"], "outgoing": []},
+        },
+    }
+    path.write_text(json.dumps(data))
+    return path
