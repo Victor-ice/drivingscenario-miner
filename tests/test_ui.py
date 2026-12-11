@@ -1,13 +1,29 @@
 """UI tests: drive the Streamlit page with a canned api_client."""
 
+import io
 from pathlib import Path
 
+import streamlit as st
+from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 from scenario_miner.ui import api_client
 
 APP = str(Path(__file__).parents[1] / "src/scenario_miner/ui/app.py")
-JPEG = b"\xff\xd8\xff\xd9"
+
+
+def _png() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _images(node) -> list:
+    """All `image` elements, walking into columns."""
+    found = [node] if getattr(node, "type", None) == "image" else []
+    for child in getattr(node, "children", {}).values():
+        found += _images(child)
+    return found
 
 
 def _hit(token: str, score=None) -> dict:
@@ -33,7 +49,8 @@ def _patch(monkeypatch):
     monkeypatch.setattr(api_client, "tags", lambda: tag_rows)
     monkeypatch.setattr(api_client, "scenarios", lambda t, c, n: [_hit("a"), _hit("b")])
     monkeypatch.setattr(api_client, "search", lambda q, c, t, n: [_hit("s", 0.31)])
-    monkeypatch.setattr(api_client, "image_bytes", lambda hit: None)
+    monkeypatch.setattr(api_client, "image_bytes", lambda hit: _png())
+    st.cache_data.clear()
     monkeypatch.setattr(api_client, "coverage", lambda: COVERAGE)
 
 
@@ -49,7 +66,17 @@ def test_browse_by_tag_renders_every_hit(monkeypatch):
     at = AppTest.from_file(APP).run()
     at.multiselect[0].select("cyclist").run()
     assert not at.exception
-    assert len(at.markdown) >= 2 and sum("scene-0001" in m.value for m in at.markdown) == 2
+    assert len(_images(at.main)) == 2  # one image per canned hit
+
+
+def test_missing_image_shows_caption(monkeypatch):
+    _patch(monkeypatch)
+    monkeypatch.setattr(api_client, "image_bytes", lambda hit: None)
+    at = AppTest.from_file(APP).run()
+    at.multiselect[0].select("cyclist").run()
+    assert not at.exception
+    assert not _images(at.main)
+    assert sum("(image unavailable)" in c.value for c in at.caption) == 2
 
 
 def test_text_search_shows_score(monkeypatch):

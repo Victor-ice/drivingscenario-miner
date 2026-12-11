@@ -15,8 +15,14 @@ CHANNELS = [
 ]
 
 
+@st.cache_data(show_spinner=False)
+def cached_image(token: str, _hit: dict) -> bytes | None:
+    """One fetch per frame; the leading underscore keeps the dict out of the cache key."""
+    return api_client.image_bytes(_hit)
+
+
 def show_hit(hit: dict) -> None:
-    image = api_client.image_bytes(hit)
+    image = cached_image(hit["frame_token"], hit)
     if image:
         st.image(image)
     else:
@@ -85,6 +91,9 @@ st.set_page_config(page_title="Driving Scenario Miner", layout="wide")
 st.title("Driving Scenario Miner")
 page = st.sidebar.radio("Page", ["Search", "Coverage"])
 try:
-    search_page() if page == "Search" else coverage_page()
+    if page == "Search":
+        search_page()
+    else:
+        coverage_page()
 except api_client.ApiError as exc:
     st.error(str(exc))
