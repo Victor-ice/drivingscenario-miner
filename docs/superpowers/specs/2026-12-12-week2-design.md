@@ -150,7 +150,7 @@ idempotent), stamping `version`.
 
 | Group | Tag | Rule |
 | --- | --- | --- |
-| Intersection | `at_intersection` | Ego position lies in a `road_segment` with `is_intersection = true`. |
+| Intersection | `at_intersection` | Ego position lies in a `road_segment` with `is_intersection = true`, **and** in a `lane_connector` polygon, **and** in no `lane` polygon. (Amended 2026-12-12: in singapore-hollandvillage and singapore-queenstown every road segment carries `is_intersection = true`, so the flag alone means "on a road" there. Lane connectors are the map's junction pieces, so being on a connector and not on a lane is the discriminator; the flag is kept as a cross-check.) |
 | | `first_in_line` | Ego stopped (`speed_mps < 0.5`), a stop line within 0–15 m ahead and within ±3 m laterally, and no vehicle box centre in the corridor between ego and that stop line (x from 2 m to the line, \|y\| ≤ 1.75 m). |
 | Lane change / cut-in | `ego_lane_change` | The lane polygon containing the ego changes between consecutive samples, and the new lane is not an `outgoing` successor of the old one in `connectivity`. `detail` records whether the matching turn signal was on. |
 | | `cut_in` | A vehicle-group box track (same `instance_token`) that, within the last 3 s (≤ 6 samples), had \|y\| > 2.0 m and now has \|y\| ≤ 1.0 m, with 0 < x ≤ 30 m, and is not stationary (attribute not `vehicle.parked`). |
