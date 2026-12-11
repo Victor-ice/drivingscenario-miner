@@ -43,7 +43,14 @@ class CityMap:
         self.connectivity: dict[str, dict] = data.get("connectivity", {})
         self._layers = {
             name: _Layer(data.get(name, []), polygons)
-            for name in ("road_segment", "lane", "ped_crossing", "stop_line", "carpark_area")
+            for name in (
+                "road_segment",
+                "lane",
+                "lane_connector",
+                "ped_crossing",
+                "stop_line",
+                "carpark_area",
+            )
         }
         segments = self._layers["road_segment"]
         self._intersections = _Layer(
@@ -56,6 +63,9 @@ class CityMap:
 
     def in_intersection(self, x: float, y: float) -> bool:
         return bool(self._intersections.containing(x, y))
+
+    def on_lane_connector(self, x: float, y: float) -> bool:
+        return bool(self._layers["lane_connector"].containing(x, y))
 
     def lane_at(self, x: float, y: float) -> str | None:
         lanes = self._layers["lane"]

@@ -236,7 +236,7 @@ def make_city_map(path: Path) -> Path:
             layer("lane-b", 20, 60, 3.5, 7, lane_type="CAR"),
             layer("lane-c", 60, 100, 0, 3.5, lane_type="CAR"),
         ],
-        "lane_connector": [],
+        "lane_connector": [layer("conn-1", -5, 5, -5, 5)],
         "ped_crossing": [layer("ped-1", 12, 16, -10, 10)],
         "stop_line": [layer("stop-1", 18, 19, 0, 3.5, stop_line_type="STOP_SIGN")],
         "carpark_area": [layer("park-1", -100, -80, -10, 10)],

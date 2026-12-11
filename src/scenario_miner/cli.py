@@ -55,6 +55,21 @@ def index(
 
 
 @app.command()
+def tag() -> None:
+    """Compute rule-based scenario tags for every sample."""
+    from scenario_miner.tagging import run_tagging
+
+    settings = get_settings()
+    if not settings.nuscenes_root.is_dir():
+        typer.echo(f"error: nuScenes data root not found: {settings.nuscenes_root}", err=True)
+        raise typer.Exit(1)
+    engine = make_engine(settings.database_url)
+    init_db(engine)
+    for name, count in run_tagging(engine, settings.nuscenes_root).items():
+        typer.echo(f"{name}: {count}")
+
+
+@app.command()
 def serve(
     host: Annotated[str, typer.Option()] = "0.0.0.0",
     port: Annotated[int, typer.Option()] = 8000,

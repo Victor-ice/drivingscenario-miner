@@ -44,3 +44,7 @@ def test_load_city_map_is_cached(tmp_path):
     (tmp_path / "expansion").mkdir()
     make_city_map(tmp_path / "expansion" / "town.json")
     assert load_city_map(tmp_path, "town") is load_city_map(tmp_path, "town")
+
+
+def test_on_lane_connector(city):
+    assert city.on_lane_connector(0, 0) and not city.on_lane_connector(40, 1)

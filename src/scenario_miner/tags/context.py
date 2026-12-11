@@ -1,0 +1,121 @@
+"""Per-sample context the tag rules read: ego state, boxes in the ego frame, map, history."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from scenario_miner.can_bus import EgoState, compute_ego_states
+from scenario_miner.db import Annotation, Sample, Scene
+from scenario_miner.geometry import to_ego
+from scenario_miner.map_expansion import CityMap, load_city_map
+from scenario_miner.tags.thresholds import HISTORY_SECONDS
+
+
+@dataclass
+class Box:
+    instance_token: str
+    category: str
+    group: str
+    attributes: list[str]
+    gx: float  # global position
+    gy: float
+    x: float  # position in the sample's ego frame (x forward, y left)
+    y: float
+
+
+def is_motor_vehicle(box: Box) -> bool:
+    """Cars, trucks, buses, trailers, construction and emergency vehicles, and motorcycles with
+    a rider. Never a parked vehicle."""
+    if "vehicle.parked" in box.attributes:
+        return False
+    name = box.category
+    if name == "vehicle.motorcycle":
+        return "cycle.with_rider" in box.attributes
+    return (
+        name in ("vehicle.car", "vehicle.truck", "vehicle.trailer", "vehicle.construction")
+        or name.startswith("vehicle.bus.")
+        or name.startswith("vehicle.emergency.")
+    )
+
+
+@dataclass
+class SampleContext:
+    sample_token: str
+    scene_name: str
+    scene_description: str
+    timestamp: int
+    ego_x: float
+    ego_y: float
+    ego_yaw: float
+    ego: EgoState
+    boxes: list[Box]
+    city: CityMap | None
+    past: list["SampleContext"] = field(default_factory=list)  # earlier samples, oldest first
+    front_brightness: float | None = None
+
+
+def _boxes(annotations: list[Annotation], ego_x: float, ego_y: float, ego_yaw: float) -> list[Box]:
+    anns = [a for a in annotations if a.x is not None and a.y is not None]
+    if not anns:
+        return []  # to_ego needs an (N, 2) array with N > 0
+    local = to_ego(np.array([[a.x, a.y] for a in anns]), ego_x, ego_y, ego_yaw)
+    return [
+        Box(
+            instance_token=a.instance_token or a.token,
+            category=a.category,
+            group=a.category_group,
+            attributes=list(a.attributes or []),
+            gx=float(a.x),
+            gy=float(a.y),
+            x=float(lx),
+            y=float(ly),
+        )
+        for a, (lx, ly) in zip(anns, local, strict=True)
+    ]
+
+
+def build_contexts(engine: Engine, data_root: Path) -> list[SampleContext]:
+    """One context per sample, ordered by scene then time."""
+    contexts: list[SampleContext] = []
+    with Session(engine) as session:
+        scenes = session.scalars(select(Scene).order_by(Scene.name)).all()
+        for scene in scenes:
+            samples = session.scalars(
+                select(Sample).where(Sample.scene_token == scene.token).order_by(Sample.timestamp)
+            ).all()
+            if not samples:
+                continue
+            states = compute_ego_states(
+                data_root / "can_bus", scene.name, [(s.token, s.timestamp) for s in samples]
+            )
+            city = load_city_map(data_root / "maps", scene.location)
+            anns: dict[str, list[Annotation]] = {s.token: [] for s in samples}
+            for a in session.scalars(
+                select(Annotation).where(Annotation.sample_token.in_(list(anns)))
+            ):
+                anns[a.sample_token].append(a)
+
+            scene_ctxs: list[SampleContext] = []
+            for s, state in zip(samples, states, strict=True):
+                sample_anns = sorted(anns[s.token], key=lambda a: a.token)
+                yaw = s.ego_yaw if s.ego_yaw is not None else 0.0
+                ctx = SampleContext(
+                    sample_token=s.token,
+                    scene_name=scene.name,
+                    scene_description=scene.description,
+                    timestamp=s.timestamp,
+                    ego_x=s.ego_x,
+                    ego_y=s.ego_y,
+                    ego_yaw=yaw,
+                    ego=state,
+                    boxes=_boxes(sample_anns, s.ego_x, s.ego_y, yaw),
+                    city=city,
+                )
+                window_us = int(HISTORY_SECONDS * 1_000_000)
+                ctx.past = [p for p in scene_ctxs if ctx.timestamp - p.timestamp <= window_us]
+                scene_ctxs.append(ctx)
+            contexts.extend(scene_ctxs)
+    return contexts

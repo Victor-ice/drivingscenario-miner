@@ -14,6 +14,7 @@ from sqlalchemy import (
     create_engine,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 EMBEDDING_DIM = 512
@@ -90,6 +91,17 @@ class EgoStateRow(Base):
     brake_pressed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     left_signal: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     right_signal: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
+
+class Tag(Base):
+    __tablename__ = "tags"
+    __table_args__ = (Index("ix_tags_tag", "tag"),)
+
+    sample_token: Mapped[str] = mapped_column(ForeignKey("samples.token"), primary_key=True)
+    tag: Mapped[str] = mapped_column(String, primary_key=True)
+    source: Mapped[str] = mapped_column(String, primary_key=True)
+    version: Mapped[str] = mapped_column(String)
+    detail: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
 
 # Columns added after week 1: create_all never alters existing tables, so init_db adds them.
