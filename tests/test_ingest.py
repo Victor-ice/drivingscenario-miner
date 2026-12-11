@@ -1,7 +1,7 @@
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from scenario_miner.db import Frame, Scene
+from scenario_miner.db import Frame, Scene, init_db
 from scenario_miner.ingest import ingest
 from scenario_miner.nuscenes import load_tables
 
@@ -53,3 +53,22 @@ def test_ingest_is_idempotent(engine, dataset_root):
     second = ingest(engine, tables)
     assert first == second == EXPECTED
     assert _counts(engine) == EXPECTED
+
+
+def test_init_db_upgrades_week1_schema_in_place(engine, dataset_root):
+    # simulate a week 1 database: drop the new columns, keep an embedding
+    tables = load_tables(dataset_root, "v1.0-mini")
+    ingest(engine, tables)
+    with engine.begin() as c:
+        c.execute(text("UPDATE frames SET embedding = array_fill(0.5, ARRAY[512])::vector"))
+        c.execute(
+            text("ALTER TABLE annotations DROP COLUMN instance_token, DROP COLUMN attributes")
+        )
+        c.execute(text("ALTER TABLE samples DROP COLUMN ego_yaw"))
+    init_db(engine)
+    ingest(engine, tables)
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM frames WHERE embedding IS NULL")).scalar() == 0
+        q = "SELECT count(*) FROM annotations WHERE instance_token IS NULL"
+        assert c.execute(text(q)).scalar() == 0
+        assert c.execute(text("SELECT count(*) FROM samples WHERE ego_yaw IS NULL")).scalar() == 0

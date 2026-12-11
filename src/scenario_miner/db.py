@@ -2,6 +2,7 @@
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    ARRAY,
     BigInteger,
     Engine,
     ForeignKey,
@@ -40,6 +41,7 @@ class Sample(Base):
     ego_x: Mapped[float] = mapped_column()
     ego_y: Mapped[float] = mapped_column()
     ego_z: Mapped[float] = mapped_column()
+    ego_yaw: Mapped[float | None] = mapped_column(nullable=True)
 
 
 class Frame(Base):
@@ -63,6 +65,34 @@ class Annotation(Base):
     sample_token: Mapped[str] = mapped_column(ForeignKey("samples.token"), index=True)
     category: Mapped[str] = mapped_column(String)
     category_group: Mapped[str] = mapped_column(String)
+    instance_token: Mapped[str | None] = mapped_column(String, nullable=True)
+    x: Mapped[float | None] = mapped_column(nullable=True)
+    y: Mapped[float | None] = mapped_column(nullable=True)
+    z: Mapped[float | None] = mapped_column(nullable=True)
+    length: Mapped[float | None] = mapped_column(nullable=True)
+    width: Mapped[float | None] = mapped_column(nullable=True)
+    height: Mapped[float | None] = mapped_column(nullable=True)
+    yaw: Mapped[float | None] = mapped_column(nullable=True)
+    attributes: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    visibility: Mapped[str | None] = mapped_column(String, nullable=True)
+    num_lidar_pts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+# Columns added after week 1: create_all never alters existing tables, so init_db adds them.
+ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    ("samples", "ego_yaw", "DOUBLE PRECISION"),
+    ("annotations", "instance_token", "VARCHAR"),
+    ("annotations", "x", "DOUBLE PRECISION"),
+    ("annotations", "y", "DOUBLE PRECISION"),
+    ("annotations", "z", "DOUBLE PRECISION"),
+    ("annotations", "length", "DOUBLE PRECISION"),
+    ("annotations", "width", "DOUBLE PRECISION"),
+    ("annotations", "height", "DOUBLE PRECISION"),
+    ("annotations", "yaw", "DOUBLE PRECISION"),
+    ("annotations", "attributes", "VARCHAR[]"),
+    ("annotations", "visibility", "VARCHAR"),
+    ("annotations", "num_lidar_pts", "INTEGER"),
+]
 
 
 def make_engine(url: str) -> Engine:
@@ -74,6 +104,8 @@ def init_db(engine: Engine) -> None:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
+        for table, column, sql_type in ADDED_COLUMNS:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {sql_type}"))
         conn.execute(
             text(
                 "CREATE INDEX IF NOT EXISTS frames_embedding_hnsw "

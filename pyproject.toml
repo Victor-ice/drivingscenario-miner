@@ -15,6 +15,7 @@ dependencies = [
     "open_clip_torch>=2.24",
     "pillow",
     "numpy",
+    "shapely>=2",
     "fastapi",
     "uvicorn[standard]",
     "pydantic-settings",

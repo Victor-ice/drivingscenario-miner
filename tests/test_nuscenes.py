@@ -49,3 +49,12 @@ def test_missing_root_raises(tmp_path):
 )
 def test_category_group(name, group):
     assert category_group(name) == group
+
+
+def test_annotation_geometry_and_attributes(dataset_root):
+    t = load_tables(dataset_root, "v1.0-mini")
+    a = next(a for a in t.annotations if a.category == "vehicle.car")
+    assert a.instance_token and a.length > a.width > 0
+    assert a.attributes == ["vehicle.moving"]
+    assert a.visibility == "v80-100"
+    assert all(isinstance(s.ego_yaw, float) for s in t.samples)

@@ -63,6 +63,25 @@ def make_dataset(root: Path) -> Path:
         for i, (_, n) in enumerate(_ANNOTATIONS)
     ]
 
+    attribute_names = (
+        "vehicle.moving",
+        "vehicle.stopped",
+        "vehicle.parked",
+        "cycle.with_rider",
+        "cycle.without_rider",
+        "pedestrian.sitting_lying_down",
+        "pedestrian.standing",
+        "pedestrian.moving",
+    )
+    attrs = [
+        {"token": f"attr-{n}", "name": n, "description": f"{n} description"}
+        for n in attribute_names
+    ]
+    visibility = [
+        {"token": str(i), "level": lvl, "description": f"visibility {lvl}"}
+        for i, lvl in enumerate(("v0-40", "v40-60", "v60-80", "v80-100"), start=1)
+    ]
+
     logs, scenes, samples, sample_data, ego_poses, annotations = [], [], [], [], [], []
     color_idx = 0
     ts = 1_532_402_927_000_000
@@ -152,7 +171,7 @@ def make_dataset(root: Path) -> Path:
     add_sd(NON_KEYFRAME_TOKEN, "sample-1-1", "CAM_FRONT", sweep_file, False, [9.0, 19.0, 0.4])
 
     n = 0
-    for i, (_, count) in enumerate(_ANNOTATIONS):
+    for i, (name, count) in enumerate(_ANNOTATIONS):
         for _ in range(count):
             annotations.append(
                 {
@@ -160,7 +179,7 @@ def make_dataset(root: Path) -> Path:
                     "sample_token": "sample-1-1",
                     "instance_token": f"inst-{i}",
                     "visibility_token": "4",
-                    "attribute_tokens": [],
+                    "attribute_tokens": ["attr-vehicle.moving"] if name == "vehicle.car" else [],
                     "translation": [float(n), 0.0, 0.0],
                     "size": [1.8, 4.5, 1.6],
                     "rotation": [1.0, 0.0, 0.0, 0.0],
@@ -183,6 +202,8 @@ def make_dataset(root: Path) -> Path:
         "sample_annotation": annotations,
         "instance": instances,
         "category": categories,
+        "attribute": attrs,
+        "visibility": visibility,
     }.items():
         _write(table_dir / f"{name}.json", rows)
     return root

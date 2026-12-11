@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from scenario_miner.geometry import yaw_from_quaternion
+
 CAMERA_CHANNELS: tuple[str, ...] = (
     "CAM_FRONT",
     "CAM_FRONT_LEFT",
@@ -31,6 +33,7 @@ class SampleRow:
     ego_x: float
     ego_y: float
     ego_z: float
+    ego_yaw: float
 
 
 @dataclass
@@ -50,6 +53,17 @@ class AnnotationRow:
     sample_token: str
     category: str
     category_group: str
+    instance_token: str
+    x: float
+    y: float
+    z: float
+    length: float
+    width: float
+    height: float
+    yaw: float
+    attributes: list[str]
+    visibility: str
+    num_lidar_pts: int
 
 
 @dataclass
@@ -91,6 +105,8 @@ def load_tables(root: Path, version: str) -> NuScenesTables:
     ego_poses = _by_token(_load(table_dir, "ego_pose"))
     categories = _by_token(_load(table_dir, "category"))
     instances = _by_token(_load(table_dir, "instance"))
+    attributes = _by_token(_load(table_dir, "attribute"))
+    visibilities = _by_token(_load(table_dir, "visibility"))
 
     scenes = [
         SceneRow(
@@ -104,14 +120,15 @@ def load_tables(root: Path, version: str) -> NuScenesTables:
     ]
 
     sample_rows = _load(table_dir, "sample")
-    lidar_ego: dict[str, list[float]] = {}
+    lidar_ego: dict[str, tuple[list[float], list[float]]] = {}
     frames: list[FrameRow] = []
     for sd in _load(table_dir, "sample_data"):
         if not sd["is_key_frame"]:
             continue
         channel = sensors[calibrated[sd["calibrated_sensor_token"]]["sensor_token"]]["channel"]
         if channel == "LIDAR_TOP":
-            lidar_ego[sd["sample_token"]] = ego_poses[sd["ego_pose_token"]]["translation"]
+            pose = ego_poses[sd["ego_pose_token"]]
+            lidar_ego[sd["sample_token"]] = (pose["translation"], pose["rotation"])
         elif channel in CAMERA_CHANNELS:
             frames.append(
                 FrameRow(
@@ -129,7 +146,7 @@ def load_tables(root: Path, version: str) -> NuScenesTables:
     for s in sample_rows:
         if s["token"] not in lidar_ego:
             raise ValueError(f"sample {s['token']} has no LIDAR_TOP keyframe")
-        x, y, z = lidar_ego[s["token"]]
+        (x, y, z), rotation = lidar_ego[s["token"]]
         samples.append(
             SampleRow(
                 token=s["token"],
@@ -138,6 +155,7 @@ def load_tables(root: Path, version: str) -> NuScenesTables:
                 ego_x=x,
                 ego_y=y,
                 ego_z=z,
+                ego_yaw=yaw_from_quaternion(rotation),
             )
         )
 
@@ -150,6 +168,17 @@ def load_tables(root: Path, version: str) -> NuScenesTables:
                 sample_token=a["sample_token"],
                 category=cat,
                 category_group=category_group(cat),
+                instance_token=a["instance_token"],
+                x=a["translation"][0],
+                y=a["translation"][1],
+                z=a["translation"][2],
+                width=a["size"][0],
+                length=a["size"][1],
+                height=a["size"][2],
+                yaw=yaw_from_quaternion(a["rotation"]),
+                attributes=[attributes[t]["name"] for t in a["attribute_tokens"]],
+                visibility=visibilities[a["visibility_token"]]["level"],
+                num_lidar_pts=a["num_lidar_pts"],
             )
         )
 
