@@ -4,11 +4,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from scenario_miner.can_bus import EgoState, compute_ego_states
-from scenario_miner.db import Annotation, Sample, Scene
+from scenario_miner.db import Annotation, Frame, Sample, Scene
 from scenario_miner.geometry import to_ego
 from scenario_miner.map_expansion import CityMap, load_city_map
 from scenario_miner.tags.thresholds import HISTORY_SECONDS
@@ -78,6 +79,17 @@ def _boxes(annotations: list[Annotation], ego_x: float, ego_y: float, ego_yaw: f
     ]
 
 
+def front_brightness(path: Path) -> float | None:
+    """Mean grey level (0-255) of an image shrunk to at most 64x64; None if unreadable."""
+    try:
+        with Image.open(path) as img:
+            grey = img.convert("L")
+            grey.thumbnail((64, 64))
+            return float(np.asarray(grey, dtype=float).mean())
+    except OSError:
+        return None
+
+
 def build_contexts(engine: Engine, data_root: Path) -> list[SampleContext]:
     """One context per sample, ordered by scene then time."""
     contexts: list[SampleContext] = []
@@ -99,6 +111,14 @@ def build_contexts(engine: Engine, data_root: Path) -> list[SampleContext]:
             ):
                 anns[a.sample_token].append(a)
 
+            files = dict(
+                session.execute(
+                    select(Frame.sample_token, Frame.filename).where(
+                        Frame.channel == "CAM_FRONT", Frame.sample_token.in_(list(anns))
+                    )
+                ).all()
+            )
+
             scene_ctxs: list[SampleContext] = []
             for s, state in zip(samples, states, strict=True):
                 sample_anns = sorted(anns[s.token], key=lambda a: a.token)
@@ -116,6 +136,9 @@ def build_contexts(engine: Engine, data_root: Path) -> list[SampleContext]:
                     boxes=_boxes(sample_anns, s.ego_x, s.ego_y, yaw) if has_heading else [],
                     city=city,
                     has_heading=has_heading,
+                    front_brightness=(
+                        front_brightness(data_root / files[s.token]) if s.token in files else None
+                    ),
                 )
                 window_us = int(HISTORY_SECONDS * 1_000_000)
                 ctx.past = [p for p in scene_ctxs if ctx.timestamp - p.timestamp <= window_us]

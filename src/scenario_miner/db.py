@@ -104,6 +104,16 @@ class Tag(Base):
     detail: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
 
+class FrameSimilarity(Base):
+    """Cosine similarity of a frame's CLIP embedding to the previous keyframe's (same camera)."""
+
+    __tablename__ = "frame_similarity"
+
+    frame_token: Mapped[str] = mapped_column(ForeignKey("frames.token"), primary_key=True)
+    prev_frame_token: Mapped[str] = mapped_column(ForeignKey("frames.token"))
+    cosine: Mapped[float] = mapped_column()
+
+
 # Columns added after week 1: create_all never alters existing tables, so init_db adds them.
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("samples", "ego_yaw", "DOUBLE PRECISION"),

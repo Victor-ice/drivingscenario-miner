@@ -146,3 +146,40 @@ def test_cli_tag_missing_root(tmp_path, monkeypatch):
         get_settings.cache_clear()
     assert result.exit_code == 1
     assert "nope" in result.output
+
+
+def test_frame_similarity(engine, dataset_root):
+    _setup(engine, dataset_root)
+    with engine.begin() as conn:
+        # distinct directions per frame so cosines differ
+        conn.execute(
+            text(
+                "UPDATE frames SET embedding = (SELECT array_agg(CASE WHEN g = 1 + (length(token)"
+                " + ascii(right(token, 1))) % 5 THEN 1.0 ELSE 0.1 END) FROM generate_series(1, 512)"
+                " AS g)::vector"
+            )
+        )
+        conn.execute(
+            text("UPDATE frames SET embedding = NULL WHERE token = 'sd-sample-2-2-CAM_BACK'")
+        )
+    run_tagging(engine, dataset_root)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT frame_token, prev_frame_token, cosine FROM frame_similarity ORDER BY 1")
+        ).all()
+        n_second = conn.execute(
+            text(
+                "SELECT count(*) FROM frames WHERE embedding IS NOT NULL"
+                " AND sample_token IN ('sample-1-2', 'sample-2-2')"
+            )
+        ).scalar()
+    assert len(rows) == n_second > 0
+    assert all(-1.0 <= r[2] <= 1.0 for r in rows)
+    assert ("sd-sample-1-2-CAM_FRONT", "sd-sample-1-1-CAM_FRONT") in {(r[0], r[1]) for r in rows}
+    assert all("sample-2-2-CAM_BACK" not in r[0] for r in rows)
+
+
+def test_front_brightness_in_context(engine, dataset_root):
+    _setup(engine, dataset_root)
+    ctxs = build_contexts(engine, dataset_root)
+    assert all(c.front_brightness is not None and 0 <= c.front_brightness <= 255 for c in ctxs)

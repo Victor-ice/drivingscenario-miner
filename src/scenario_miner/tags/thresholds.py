@@ -34,7 +34,11 @@ CONGESTION_SPEED = 2.0
 CONGESTION_MIN_VEHICLES = 3
 # ...within this lateral distance (m).
 CONGESTION_Y_MAX = 5.5
-# night: CAM_FRONT mean grey level below this; chosen from the data in Task 5.
-NIGHT_BRIGHTNESS = None
+# night: CAM_FRONT mean grey level (0-255) below this. Chosen from mini's per-sample brightness:
+# the 7 non-night scenes span 93.2-114.5 (lowest: scene-0061 at 93.2); the 3 'Night' scenes
+# (1077: 27.7-65.0, 1100: 59.5-75.8, 1094: 48.7-102.7) lie below 83.5 except 13
+# lit-street samples of scene-1094 at 93.4-102.7. Nothing falls between 83.5 and 93.2, so 90
+# sits in that gap: 27 of scene-1094's 40 samples, all of 1077 and 1100, no day sample.
+NIGHT_BRIGHTNESS = 90.0
 # Stamped on every rule tag row so a later rule change is distinguishable.
 RULES_VERSION = "rules-v1"
