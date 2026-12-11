@@ -4,6 +4,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     ARRAY,
     BigInteger,
+    Boolean,
     Engine,
     ForeignKey,
     Index,
@@ -76,6 +77,19 @@ class Annotation(Base):
     attributes: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
     visibility: Mapped[str | None] = mapped_column(String, nullable=True)
     num_lidar_pts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class EgoStateRow(Base):
+    __tablename__ = "ego_states"
+
+    sample_token: Mapped[str] = mapped_column(ForeignKey("samples.token"), primary_key=True)
+    has_can: Mapped[bool] = mapped_column(Boolean)
+    speed_mps: Mapped[float | None] = mapped_column(nullable=True)
+    long_accel_min: Mapped[float | None] = mapped_column(nullable=True)
+    yaw_rate: Mapped[float | None] = mapped_column(nullable=True)
+    brake_pressed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    left_signal: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    right_signal: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
 
 # Columns added after week 1: create_all never alters existing tables, so init_db adds them.

@@ -250,3 +250,46 @@ def make_city_map(path: Path) -> Path:
     }
     path.write_text(json.dumps(data))
     return path
+
+
+def make_can_bus(
+    root: Path,
+    scene_name: str,
+    t0: int,
+    seconds: float,
+    speed_mps: float,
+    decel_at: float | None,
+) -> None:
+    """Write synthetic vehicle_monitor (2 Hz, km/h, deg/s) and zoe_veh_info (100 Hz, m/s^2).
+
+    After `decel_at` seconds the car brakes at -4 m/s^2 (brake pedal pressed).
+    """
+    can_dir = root / "can_bus"
+    can_dir.mkdir(parents=True, exist_ok=True)
+
+    def speed_at(t: float) -> float:
+        if decel_at is None or t < decel_at:
+            return speed_mps
+        return max(0.0, speed_mps - 4.0 * (t - decel_at))
+
+    def braking(t: float) -> bool:
+        return decel_at is not None and t >= decel_at
+
+    monitor = [
+        {
+            "utime": t0 + int(k * 500_000),
+            "vehicle_speed": speed_at(k * 0.5) * 3.6,
+            "yaw_rate": 0.0,
+            "brake": 3 if braking(k * 0.5) else 0,
+            "brake_switch": 4 if braking(k * 0.5) else 1,
+            "left_signal": 0,
+            "right_signal": 0,
+        }
+        for k in range(int(seconds * 2) + 1)
+    ]
+    veh_info = [
+        {"utime": t0 + k * 10_000, "longitudinal_accel": -4.0 if braking(k * 0.01) else 0.0}
+        for k in range(int(seconds * 100) + 1)
+    ]
+    _write(can_dir / f"{scene_name}_vehicle_monitor.json", monitor)
+    _write(can_dir / f"{scene_name}_zoe_veh_info.json", veh_info)
