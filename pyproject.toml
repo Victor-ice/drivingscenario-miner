@@ -20,6 +20,8 @@ dependencies = [
     "uvicorn[standard]",
     "pydantic-settings",
     "typer",
+    "streamlit",
+    "httpx",
 ]
 
 [project.optional-dependencies]

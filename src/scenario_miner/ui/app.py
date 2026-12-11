@@ -1,0 +1,90 @@
+"""Streamlit UI: search driving frames by text and tags, and view the coverage report."""
+
+import pandas as pd
+import streamlit as st
+
+from scenario_miner.ui import api_client
+
+CHANNELS = [
+    "CAM_FRONT",
+    "CAM_FRONT_LEFT",
+    "CAM_FRONT_RIGHT",
+    "CAM_BACK",
+    "CAM_BACK_LEFT",
+    "CAM_BACK_RIGHT",
+]
+
+
+def show_hit(hit: dict) -> None:
+    image = api_client.image_bytes(hit)
+    if image:
+        st.image(image)
+    else:
+        st.caption("(image unavailable)")
+    st.markdown(f"**{hit['scene_name']}** · {hit['channel']}")
+    if hit.get("score") is not None:
+        st.caption(f"score {hit['score']:.3f}")
+    st.caption("tags: " + (", ".join(hit["tags"]) or "none"))
+    counts = ", ".join(f"{k}: {v}" for k, v in hit["object_counts"].items())
+    st.caption("objects: " + (counts or "none"))
+
+
+def search_page() -> None:
+    st.header("Search")
+    tag_options = [t["tag"] for t in api_client.tags()]
+    text = st.text_input("Describe a scene (optional)")
+    channel = st.selectbox("Camera", ["All", *CHANNELS])
+    chosen = st.multiselect("Tags", tag_options)
+    limit = st.slider("Max results", 1, 50, 12)
+    channel = None if channel == "All" else channel
+
+    if text.strip():
+        hits = api_client.search(text.strip(), channel, chosen, limit)
+    elif chosen:
+        hits = api_client.scenarios(chosen, channel, limit)
+    else:
+        st.info("Type a description, pick at least one tag, or both.")
+        return
+    if not hits:
+        st.warning("No frames match.")
+        return
+    st.caption(f"{len(hits)} results")
+    columns = st.columns(3)
+    for i, hit in enumerate(hits):
+        with columns[i % 3]:
+            show_hit(hit)
+
+
+def coverage_page() -> None:
+    st.header("Coverage")
+    report = api_client.coverage()
+    st.write(f"{report['total_samples']} samples in total.")
+
+    shares = pd.DataFrame(report["tags"]).set_index("tag")
+    st.subheader("Share of samples per tag")
+    st.bar_chart(shares["share"])
+
+    st.subheader("Tag by scene (number of samples)")
+    by_scene = pd.DataFrame(report["by_scene"]).fillna(0).astype(int)
+    st.dataframe(by_scene.style.background_gradient(cmap="Blues"))
+
+    st.subheader("Tags that occur together")
+    st.dataframe(pd.DataFrame(report["cooccurrence"]).fillna(0).astype(int))
+
+    st.subheader("CAN bus")
+    can = report["can"]
+    st.write(f"{can['with']} samples with CAN data, {can['without']} without.")
+
+    st.subheader("Redundancy (similarity of neighbouring frames)")
+    red = report["redundancy"]
+    st.write(f"{red['pairs']} pairs compared; {red['above_0_95']} above 0.95 similarity.")
+    st.table(pd.DataFrame([red["quantiles"]], index=["similarity"]))
+
+
+st.set_page_config(page_title="Driving Scenario Miner", layout="wide")
+st.title("Driving Scenario Miner")
+page = st.sidebar.radio("Page", ["Search", "Coverage"])
+try:
+    search_page() if page == "Search" else coverage_page()
+except api_client.ApiError as exc:
+    st.error(str(exc))
