@@ -48,4 +48,14 @@ def test_redundancy_quantiles(seeded):
         s.commit()
     red = coverage_report(seeded)["redundancy"]
     assert red["pairs"] == 4 and red["above_0_95"] == 2
-    assert red["quantiles"]["p50"] == pytest.approx(0.93)
+    q = red["quantiles"]
+    assert q["p50"] == pytest.approx(0.93)
+    assert q["p90"] == pytest.approx(0.981)
+    assert q["p99"] == pytest.approx(0.9891)
+
+
+def test_coverage_empty_database(engine):
+    rep = coverage_report(engine)
+    assert rep["total_samples"] == 0 and rep["tags"] == []
+    assert rep["can"] == {"with": 0, "without": 0}
+    assert rep["redundancy"]["quantiles"] == {"p50": None, "p90": None, "p99": None}

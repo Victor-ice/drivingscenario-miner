@@ -2,7 +2,7 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
@@ -148,12 +148,45 @@ def test_scenarios_browse_and_tags_endpoint(client, engine):
 
 def test_hit_lists_its_tags(client, engine):
     _add_tags(engine, [("sample-1-1", "b"), ("sample-1-1", "a")])
+    with Session(engine) as s:
+        sample_of = dict(s.execute(select(Frame.token, Frame.sample_token)).all())
     hits = client.get("/search", params={"q": "car", "limit": 8}).json()
-    assert {h["frame_token"]: h["tags"] for h in hits if h["tags"]}
-    assert all(h["tags"] in (["a", "b"], []) for h in hits)
-    assert any(h["tags"] == ["a", "b"] for h in hits)
+    assert len(hits) == 8
+    for h in hits:
+        assert h["tags"] == (["a", "b"] if sample_of[h["frame_token"]] == "sample-1-1" else [])
     assert isinstance(hits[0]["score"], float)
+
+
+def test_duplicate_tags_same_as_single(client, engine):
+    _add_tags(engine, [("sample-1-1", "a"), ("sample-1-2", "a")])
+    one = client.get("/search", params={"q": "car", "tags": ["a"], "limit": 8}).json()
+    two = client.get("/search", params={"q": "car", "tags": ["a", "a"], "limit": 8}).json()
+    assert one and one == two
+    one = client.get("/scenarios", params={"tags": ["a"]}).json()
+    two = client.get("/scenarios", params={"tags": ["a", "a"]}).json()
+    assert one and one == two
+
+
+def test_scenarios_ordered_across_scenes(client, engine):
+    with Session(engine) as s:
+        samples = [r[0] for r in s.execute(text("SELECT token FROM samples")).all()]
+    _add_tags(engine, [(sm, "a") for sm in samples])
+    hits = client.get("/scenarios", params={"tags": ["a"], "limit": 200}).json()
+    assert len({h["scene_name"] for h in hits}) == 2
+    keys = [(h["scene_name"], h["timestamp"]) for h in hits]
+    assert keys == sorted(keys)
 
 
 def test_coverage_endpoint(client):
     assert client.get("/coverage").json()["total_samples"] == 4
+
+
+def test_coverage_empty_database(engine):
+    client = TestClient(create_app(engine, HashEmbedder()))
+    body = client.get("/coverage")
+    assert body.status_code == 200
+    rep = body.json()
+    assert rep["total_samples"] == 0 and rep["tags"] == []
+    assert rep["can"] == {"with": 0, "without": 0}
+    assert rep["redundancy"]["pairs"] == 0
+    assert rep["redundancy"]["quantiles"] == {"p50": None, "p90": None, "p99": None}

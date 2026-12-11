@@ -85,3 +85,9 @@ def test_search_requires_all_tags(indexed):
     assert all(h.score is None for h in browsed)
     keys = [(h.scene_name, h.timestamp) for h in browsed]
     assert keys == sorted(keys)
+    assert [h.frame_token for h in search_frames(indexed, vec, limit=20, tags=["a", "a"])] == [
+        h.frame_token for h in one
+    ]
+    assert [h.frame_token for h in browse_frames(indexed, ["a", "a"], limit=50)] == [
+        h.frame_token for h in browsed
+    ]

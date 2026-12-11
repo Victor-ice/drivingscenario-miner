@@ -90,7 +90,8 @@ def search_frames(
         conn.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
         rows = (
             conn.execute(
-                _SEARCH_SQL, {"q": q, "limit": limit, "channel": channel, "tags": tags or []}
+                _SEARCH_SQL,
+                {"q": q, "limit": limit, "channel": channel, "tags": sorted(set(tags or []))},
             )
             .mappings()
             .all()
@@ -104,7 +105,9 @@ def browse_frames(
     """Frames whose sample carries all `tags`, by scene name then time. No ranking: score=None."""
     with engine.begin() as conn:
         rows = (
-            conn.execute(_BROWSE_SQL, {"limit": limit, "channel": channel, "tags": tags})
+            conn.execute(
+                _BROWSE_SQL, {"limit": limit, "channel": channel, "tags": sorted(set(tags))}
+            )
             .mappings()
             .all()
         )
