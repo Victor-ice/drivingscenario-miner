@@ -99,11 +99,13 @@ New entries are added as the project grows.
 
 ## Search quality (measured)
 
-- 8 queries, top 5 front-camera hits each, judged by eye (full table in the README).
-- **Works:** whole-scene concepts (construction, bus, truck, parking lot, intersection,
-  night): 5/5.
-- **Fails:** small objects and actions: "cyclist riding a bicycle" 0/5, "pedestrian crossing"
-  found night scenes with people but 0/5 actually crossing.
+- 8 queries, top 5 front-camera hits each (40 hits), judged by eye by the project owner
+  (full table in the README).
+- **Works:** whole-scene concepts (construction, truck, parking lot, intersection): 5/5;
+  "a bus" 3/5 (a white shuttle van came back as a bus).
+- **Fails:** small objects and actions: "cyclist riding a bicycle" 0/5, "pedestrian crossing
+  at night" found night scenes with people (3/5) but 0/5 actually crossing; "rainy street"
+  0/5, it returned dark roads, not wet ones.
 - **Why:** CLIP embeds the whole frame into one vector, so a small object barely moves it,
   and an action loses to the objects in the picture.
 - **Also:** the top 5 is often one scene, because keyframes 0.5 s apart look nearly
@@ -159,7 +161,7 @@ New entries are added as the project grows.
   than the default CUDA build.
 - CLIP weights are cached in a Docker volume, so they download once.
 
-## Scenario tags (week 2, decided; measurements added as they are made)
+## Scenario tags (week 2, with the numbers measured on nuScenes mini)
 
 ### Rule-based tags from map + ego signals + boxes, before any AI-model tags
 
@@ -174,9 +176,17 @@ New entries are added as the project grows.
   also gives week 4 something to measure the VLM against.
 - **Trade-off:** rules only find what someone thought to write a rule for, and depend on
   labelled boxes that a raw fleet log wouldn't have. That's the case for VLM tags later.
-- **Say it:** "I derive scenario attributes by joining map, ego signals and detections, the
-  attributes the labels don't contain, and keep model-based tagging for where rules can't
-  reach."
+- **Measured:** 14 tags, 705 tag rows over 404 samples on mini. Owner-judged precision on
+  samples of up to 10 hits: 9 of 14 tags had no wrong judged hit (stopped 9/9, turning_left
+  10/10, turning_right 9/9, hard_braking 3/3, first_in_line 10/10, night 10/10, and on tiny
+  samples pedestrian_on_crosswalk 2/2, cyclist 1/1, ego_lane_change 1/1);
+  pedestrian_in_path 9/10; four were poor: at_intersection 1/10, cut_in 2/18, rain 0/10,
+  congestion 0/3. Tags from the car's own CAN signals and from image brightness were right
+  on every judged hit; the weak ones were at_intersection (map), cut_in and congestion
+  (other cars' motion) and rain (scene text).
+- **Say it:** "I derive scenario attributes by joining map, ego signals and detections. On
+  mini, the ego-signal tags were right on every judged hit, and the interaction tags were
+  where the rules needed fixing: cut-in was 2 out of 18 before I added a heading check."
 
 ### Taxonomy mirrors the situations AV teams curate for
 
@@ -190,6 +200,12 @@ New entries are added as the project grows.
 - **Trade-off:** thresholds (e.g. hard braking at −3 m/s², pedestrian corridor ±2.5 m by
   20 m) are starting points; each is checked by eye on real frames, and only adjusted once,
   with the reason recorded. `rain` rests on one scene description and is marked weak.
+- **Measured:** `rain` was judged 0/10: its only scene says "Night, after rain" (wet road,
+  no rain). After the fix it has 0 hits on mini, which is reported as a data limit.
+  `first_in_line`, the attribute "no label contains", was judged 10/10 (67 hits).
+- **Say it:** "The taxonomy follows the posting's situations, and the one that needs map,
+  pose and boxes together, first in line at a stop line, was right on 10 of 10 judged
+  hits."
 
 ### Download the map and CAN expansions instead of guessing
 
@@ -201,6 +217,13 @@ New entries are added as the project grows.
 - **Trade-off:** two extra downloads (~430 MB map, ~1.8 GB CAN) and readers for two more
   formats. Some nuScenes scenes have gaps in CAN; those samples simply get no CAN-based
   tags, and the report counts them.
+- **Measured (CAN units, checked rather than assumed):** `vehicle_speed` is km/h (checked
+  against the distance between consecutive ego poses), `yaw_rate` is deg/s with left
+  positive, `longitudinal_accel` is m/s² with braking negative. `brake_switch` takes the
+  values 1, 2 and 4, so it is not a yes/no; "brake pressed" is taken from the pedal value
+  > 0 (true in 29% of samples). On mini all 404 samples have CAN data within 0.5 s.
+- **Say it:** "I didn't trust the unit names: CAN speed turned out to be km/h and yaw rate
+  deg/s, which I confirmed against the ego poses before writing any rule."
 
 ### Python + Shapely with our own map reader (not the devkit, not PostGIS)
 
@@ -225,14 +248,23 @@ New entries are added as the project grows.
   the moments inside it; grouping them into events with start and end is deliberately left
   for later.
 - **Say it:** "Tags are long-format rows with source and version, so rules, models and
-  re-runs coexist and every tag carries the evidence that produced it."
+  re-runs coexist and every tag carries the evidence that produced it. That evidence is
+  what let me fix cut-in: the 16 wrong hits all had another car 42° to 156° off our
+  heading."
 
 ### All geometry in the ego frame
 
 - **Decision:** every rule works in the car's own frame (x forward, y left, metres), with one
   helper converting global box and map coordinates using the ego pose.
 - **Why:** "in our path" and "ahead of us" are simple comparisons in that frame
-  (`0 < x ≤ 20 and |y| ≤ 2.5`) and identical in every city.
+  (`3.5 ≤ x ≤ 20 and |y| ≤ 2.5`) and identical in every city.
+- **Measured:** the frame's origin is the rear axle, not the front of the car. The one wrong
+  `pedestrian_in_path` hit (9/10) was a pedestrian at x = 0.38 m, beside the car. The
+  corridor now starts at x = 3.5 m (the bumper is about 3.4 m ahead of the rear axle). Box
+  headings are also turned into the ego frame (0° = same direction as us), which is what the
+  cut-in and congestion fixes use.
+- **Say it:** "Everything is in the car's frame, and I learned where its origin is the hard
+  way: a pedestrian 0.4 m 'ahead' of the rear axle is standing next to the door."
 
 ### Redundancy is measured, not removed, in week 2
 
@@ -240,6 +272,11 @@ New entries are added as the project grows.
   camera, and report its distribution; deletion waits for week 3's dataset builds.
 - **Why:** last week's top-5 results were often one scene repeated. Measuring first means
   the dedup threshold in week 3 is chosen from data, not guessed.
+- **Measured:** over 2,364 pairs of consecutive keyframes from the same camera, the CLIP
+  cosine similarity has median 0.933, 90th percentile 0.987 and 99th percentile 0.996;
+  913 pairs (39%) are above 0.95.
+- **Say it:** "Two in five neighbouring frames are near-identical to CLIP (cosine above
+  0.95), so a dataset built from every keyframe pays for a lot of repeats."
 
 ### Streamlit UI that only talks to the API
 
@@ -251,3 +288,68 @@ New entries are added as the project grows.
   tests cover.
 - **Trade-off:** Streamlit reruns the script on every click and isn't built for large
   production apps; fine for an internal analysis tool.
+
+### Tag precision is judged by a person, with a second blind judge
+- **Decision:** the owner judges every sampled tag hit by eye. An AI model
+  judges the same hits separately, without seeing the owner's answers. Hits
+  where the two disagree get a second look, and the agreement rate is reported
+  next to precision.
+- **Why:** precision needs ground truth. If a model were the only judge, we'd
+  be measuring "rules agree with the model", and the model's own error rate is
+  unknown. A person-checked set is also what week 4 needs to score VLM tags
+  against. Two independent judges show how clear each tag definition is: low
+  agreement means the definition is ambiguous, not that one judge is careless.
+- **Trade-off:** it costs a person's time (125 hits, about 30–45 min), and the
+  samples are small (1 to 18 hits per tag), so precision is a rough estimate.
+  The model judge saw images only, not the numbers behind each rule.
+- **Measured:** 125 hits judged. Where both judges gave a yes/no answer, they
+  agreed independently on 73 of 94 (78%). The owner re-checked every
+  disagreement; the final labels, and every precision number in the README and
+  `docs/taxonomy.md`, are the owner's. 19 hits were "can't tell from the image"
+  for the owner (8 of 10 for `pedestrian_on_crosswalk`, 9 of 10 for `cyclist`,
+  because those rules look 30 m all around and the sheet shows the front camera
+  only), so those two tags rest on 2 and 1 judged hits.
+- **Say it:** "I hand-labelled a sample for every tag, had a model label the
+  same sample blind, and re-checked every disagreement. We agreed on 78% before
+  talking; agreement tells me which definitions are fuzzy, precision tells me
+  which rules are wrong."
+
+### Rules were tightened once after judging, and never to create hits
+- **Decision:** a tag whose wrong hits share one cause visible in the `detail`
+  numbers gets one change: a threshold or one added condition, with old value,
+  new value, reason and judged counts in a comment in `tags/thresholds.py`.
+  Precision is not re-judged afterwards; the fix is described by what it does
+  to the judged sample.
+- **What changed:** `cut_in` 2/18 → added "other vehicle's heading within 30° of
+  ours" (wrong hits were 42°–156° off, the real cut-ins 18° and 27°): removes
+  16 of 16 wrong, keeps 2 of 2 correct, 18 → 2 hits on mini. `congestion` 0/3 →
+  count only vehicles ahead of our bumper going our way (all three hits counted
+  oncoming cars): 3 → 0 hits. `rain` 0/10 → "after rain" is not rain: 40 → 0
+  hits. `pedestrian_in_path` 9/10 → corridor starts at x = 3.5 m: removes the 1
+  wrong hit, keeps 9 of 9, 53 → 52.
+- **Not changed:** `at_intersection` 1/10. Six of the wrong hits are one stopped
+  position at a junction mouth that the map itself puts inside the
+  intersection; depth into the junction (1.2–5.3 m for wrong hits, 2.3 m for
+  the right one), stop-line areas and speed don't separate right from wrong
+  without a rule that only fits these samples. The limit is documented instead.
+- **Trade-off:** the 30° heading check misses a car that cuts in at a sharp
+  angle; `congestion` and `rain` now have 0 hits on mini, which is the honest
+  result (mini has no queue ahead of us and no falling rain), not a bug.
+- **Say it:** "I changed each rule at most once, only where the numbers showed
+  one cause: a heading check took cut-in from 16 false alarms out of 18 to none
+  on the judged sample, and I left at-intersection alone because nothing in the
+  data separated its errors."
+
+### Night threshold chosen from the brightness histogram
+- **Decision:** `night` = mean grey level of the front image (shrunk to 64×64)
+  below 90 on a 0–255 scale.
+- **Why:** on mini the 7 day scenes span 93.2–114.5; the 3 night scenes lie
+  below 83.5 except 13 lit-street samples of scene-1094 at 93.4–102.7. Nothing
+  falls between 83.5 and 93.2, so 90 sits in the gap: 108 samples, no day
+  sample. Judged 10/10.
+- **Trade-off:** the gap is under 10 grey levels wide and 13 night samples on a
+  lit street fall on the day side; tunnels or heavy overcast could trigger it
+  on other data.
+- **Say it:** "I picked the night threshold from the gap in mini's brightness
+  histogram, 83.5 to 93.2, rather than a round number, and 10 of 10 judged hits
+  were night."
