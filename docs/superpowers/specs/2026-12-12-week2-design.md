@@ -1,7 +1,8 @@
 # Driving Scenario Miner — Week 2 Design: Scenario Tags and Coverage
 
 Date: 2026-12-12
-Status: draft, awaiting approval
+Status: approved and implemented (week 2). Kept as written; where it differs, the code
+and docs/taxonomy.md win (e.g. tag rows are now `rules-v2`, after the owner-judged fixes).
 
 ## Intent
 

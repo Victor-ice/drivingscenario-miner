@@ -183,9 +183,11 @@ New entries are added as the project grows.
   pedestrian_in_path 9/10; four were poor: at_intersection 1/10, cut_in 2/18, rain 0/10,
   congestion 0/3. Tags from the car's own CAN signals and from image brightness were right
   on every judged hit; the weak ones were at_intersection (map), cut_in and congestion
-  (other cars' motion) and rain (scene text).
+  (other cars' motion) and rain (scene text). The CAN tags were judged from camera images
+  (now and about 1 s earlier), which cannot show 3 m/s², 0.5 m/s or 0.1 rad/s, so for them
+  "right" means the images were consistent with the tag: a plausibility check.
 - **Say it:** "I derive scenario attributes by joining map, ego signals and detections. On
-  mini, the ego-signal tags were right on every judged hit, and the interaction tags were
+  mini, the ego-signal tags looked right on every judged hit, and the interaction tags were
   where the rules needed fixing: cut-in was 2 out of 18 before I added a heading check."
 
 ### Taxonomy mirrors the situations AV teams curate for
@@ -196,16 +198,24 @@ New entries are added as the project grows.
   (`night`, `rain`). Each has a written rule and thresholds in `docs/taxonomy.md`.
 - **Why:** these are the situations end-to-end driving teams balance training data across.
   `first_in_line` (stopped at a stop line with no car in front) is the kind of attribute
-  that exists in no label and needs map + pose + boxes together.
+  that exists in no label; by design it needs map + pose + boxes together (on mini the boxes
+  part never had to decide anything; see Measured).
 - **Trade-off:** thresholds (e.g. hard braking at −3 m/s², pedestrian corridor ±2.5 m by
   20 m) are starting points; each is checked by eye on real frames, and only adjusted once,
   with the reason recorded. `rain` rests on one scene description and is marked weak.
 - **Measured:** `rain` was judged 0/10: its only scene says "Night, after rain" (wet road,
   no rain). After the fix it has 0 hits on mini, which is reported as a data limit.
-  `first_in_line`, the attribute "no label contains", was judged 10/10 (67 hits).
-- **Say it:** "The taxonomy follows the posting's situations, and the one that needs map,
-  pose and boxes together, first in line at a stop line, was right on 10 of 10 judged
-  hits."
+  `first_in_line` was judged 10/10 (67 hits), but its "no vehicle between us and the stop
+  line" check never decided anything on mini. nuScenes stop lines are areas the car stands
+  on: every stopped sample with a stop line ahead has it 1.4–4.27 m ahead of the rear axle,
+  inside the car's own length (bumper about 3.4 m), so there is no room for another car and
+  the check rejected 0 of 106 stopped samples. The 10/10 confirms the map + CAN part; the
+  queue check is unit-tested only, because mini never has our car second in line.
+- **Say it:** "The taxonomy follows the posting's situations. First in line at a stop line
+  was right on 10 of 10 judged hits, but when I checked why, the 'no car in front' part had
+  never been tested by the data: on mini the stop line is always under the car. So I can
+  vouch for the map and CAN part; the queue part is unit-tested and needs data with a
+  queue."
 
 ### Download the map and CAN expansions instead of guessing
 
@@ -274,9 +284,14 @@ New entries are added as the project grows.
   the dedup threshold in week 3 is chosen from data, not guessed.
 - **Measured:** over 2,364 pairs of consecutive keyframes from the same camera, the CLIP
   cosine similarity has median 0.933, 90th percentile 0.987 and 99th percentile 0.996;
-  913 pairs (39%) are above 0.95.
-- **Say it:** "Two in five neighbouring frames are near-identical to CLIP (cosine above
-  0.95), so a dataset built from every keyframe pays for a lot of repeats."
+  913 pairs (39%) are above 0.95. The Coverage page draws the histogram.
+- **Trade-off:** 0.95 is a provisional cut-off read off this distribution. Nobody has yet
+  looked at pairs just above and just below it, so "above 0.95" is not yet a verified
+  "near-duplicate". Week 3 does that check by eye when it builds near-duplicate removal,
+  and may move the number.
+- **Say it:** "Neighbouring keyframes are very similar to CLIP: median cosine 0.93, and two
+  in five pairs above 0.95. I measured that first; which cut-off really means 'duplicate'
+  gets checked by eye before anything is deleted."
 
 ### Streamlit UI that only talks to the API
 
@@ -289,30 +304,33 @@ New entries are added as the project grows.
 - **Trade-off:** Streamlit reruns the script on every click and isn't built for large
   production apps; fine for an internal analysis tool.
 
-### Tag precision is judged by a person, with a second blind judge
+### Tag precision is judged by a person, with a second judge (blind for 13 of 14 tags)
 - **Decision:** the owner judges every sampled tag hit by eye. An AI model
-  judges the same hits separately, without seeing the owner's answers. Hits
-  where the two disagree get a second look, and the agreement rate is reported
-  next to precision.
+  judges the same hits separately, without seeing the owner's answers (this
+  held for 13 of the 14 tags; see Measured). Hits where the two disagree get a
+  second look, and the agreement rate is reported next to precision.
 - **Why:** precision needs ground truth. If a model were the only judge, we'd
   be measuring "rules agree with the model", and the model's own error rate is
   unknown. A person-checked set is also what week 4 needs to score VLM tags
-  against. Two independent judges show how clear each tag definition is: low
+  against. Two separate judges show how clear each tag definition is: low
   agreement means the definition is ambiguous, not that one judge is careless.
 - **Trade-off:** it costs a person's time (125 hits, about 30–45 min), and the
   samples are small (1 to 18 hits per tag), so precision is a rough estimate.
   The model judge saw images only, not the numbers behind each rule.
-- **Measured:** 125 hits judged. Where both judges gave a yes/no answer, they
-  agreed independently on 73 of 94 (78%). The owner re-checked every
-  disagreement; the final labels, and every precision number in the README and
-  `docs/taxonomy.md`, are the owner's. 19 hits were "can't tell from the image"
+- **Measured:** 125 hits judged. The model judged 13 of the 14 tags blind; on
+  those, where both judges gave a yes/no answer, they agreed independently on
+  71 of 85 (84%). For `at_intersection` the model saw the owner's first answers
+  before judging, so those pairs are not independent (2 of 9 agreed; 73 of 94
+  over all 14 tags). The owner then re-checked every disagreement; the final
+  labels, and every precision number in the README and `docs/taxonomy.md`, are
+  the owner's own judgement. 19 hits were "can't tell from the image"
   for the owner (8 of 10 for `pedestrian_on_crosswalk`, 9 of 10 for `cyclist`,
   because those rules look 30 m all around and the sheet shows the front camera
   only), so those two tags rest on 2 and 1 judged hits.
 - **Say it:** "I hand-labelled a sample for every tag, had a model label the
-  same sample blind, and re-checked every disagreement. We agreed on 78% before
-  talking; agreement tells me which definitions are fuzzy, precision tells me
-  which rules are wrong."
+  same sample blind for 13 of the 14 tags, and re-checked every disagreement.
+  On the blind tags we agreed on 84% before talking; agreement tells me which
+  definitions are fuzzy, precision tells me which rules are wrong."
 
 ### Rules were tightened once after judging, and never to create hits
 - **Decision:** a tag whose wrong hits share one cause visible in the `detail`

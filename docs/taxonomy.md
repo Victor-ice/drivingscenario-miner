@@ -17,11 +17,19 @@ congestion 3 (the others were unchanged).
 `scripts/contact_sheets.py` drew up to 10 random hits per tag (all 18 for `cut_in`) as
 labelled CAM_FRONT images, with an earlier image for motion tags; 125 hits in all. The owner
 judged each one by eye as `y` (right), `n` (wrong) or `?` (cannot tell from the image).
-Precision is `y / (y + n)`; `?` is left out. An AI model judged the same hits blind; where
-both gave y/n they agreed independently on 73 of 94 (78%). The owner re-checked every
-disagreement, and the numbers below are the owner's final labels. Samples are small (1 to 18
-judged hits per tag), so each precision is a rough estimate, not a measurement to two
-decimals.
+Precision is `y / (y + n)`; `?` is left out. An AI model judged the same hits as a second
+judge, blind (without seeing the owner's answers) for 13 of the 14 tags: on those 13, where
+both gave y/n, they agreed independently on 71 of 85 (84%). For `at_intersection` the model
+saw the owner's first answers before judging, so those pairs are not independent (2 of 9
+agreed; 73 of 94 over all 14 tags). The owner re-checked every disagreement, and the numbers
+below are the owner's final labels, which are the owner's own judgement. Samples are small
+(1 to 18 judged hits per tag), so each precision is a rough estimate, not a measurement to
+two decimals.
+
+The CAN-based tags (`stopped`, `turning_left`, `turning_right`, `hard_braking`) were judged
+from the image at the sample and one about 1 s earlier. An image cannot show a speed under
+0.5 m/s, a yaw rate of 0.1 rad/s or a deceleration of 3 m/s^2, so for these tags "judged
+correct" means "the images are consistent with the tag", a plausibility check.
 
 Four tags were then changed once each (one threshold or one added condition), because their
 wrong hits shared a cause visible in the `detail` numbers. `rules-v1` is the rule set the
@@ -138,7 +146,7 @@ wrong hits, keeps j of the y hits").
   is pressed.
 - Data: CAN `longitudinal_accel` (m/s^2), `brake` pedal.
 - Known limits: only 3 samples on mini reach -3.0 m/s^2 (all around -3.0 to -3.05); the
-  threshold is deliberately not lowered to get more hits.
+  threshold is deliberately not lowered to get more hits. The image cannot prove it.
 - Measured precision: 3/3 judged correct by the owner (all 3 hits, all in scene-0103).
 
 ### rain
@@ -187,10 +195,18 @@ wrong hits, keeps j of the y hits").
 - Rule: speed < 0.5 m/s, a stop line 0-15 m ahead and within 3 m sideways, and no motor
   vehicle centre between the ego and the line (x from 2 m to the line, |y| <= 1.75 m).
 - Data: CAN speed, map expansion (stop_line), 3D annotations.
-- Known limits: when the stop line is about 1.4 m ahead the corridor check is empty by
-  construction, so the tag is then close to "stopped with a stop line right ahead". The stop
-  line is located by its centroid. Any stop line type counts; traffic-light state is unknown.
-- Measured precision: 10/10 judged correct by the owner.
+- Known limits: on mini the corridor check never decided anything. nuScenes stop lines are
+  areas the car stands on, and every stopped sample with a stop line ahead has its centroid
+  1.4 to 4.27 m ahead of the rear axle (41 hits at 1.4 m, 3 at about 2.5 m, 23 at 4.0-4.27 m),
+  inside or just past the car's own length (front bumper about 3.4 m). The corridor (x from
+  2 m to the line) cannot then hold another vehicle's centre, so the check rejected 0 of the
+  106 stopped samples: on mini the tag equals "stopped with a stop-line area under or just
+  ahead of the car". Our car stopped second in a queue never occurs on mini, so the queue
+  check is covered by unit tests only. The stop line is located by its centroid. Any stop
+  line type counts; traffic-light state is unknown.
+- Measured precision: 10/10 judged correct by the owner. This confirms the map + CAN part
+  (stopped at a stop line); it says nothing about the "no vehicle in between" part, which
+  never had a case to decide.
 
 ### congestion
 - Meaning: slow traffic with many vehicles ahead.

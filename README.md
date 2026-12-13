@@ -94,7 +94,7 @@ Requires Docker.
 
 5. Open the UI at http://localhost:8501: a Search page (text, camera and tag filters, image
    grid) and a Coverage page (tag shares, tags per scene, co-occurrence, CAN coverage,
-   redundancy).
+   redundancy histogram).
 
 Optional: explore CLIP in Jupyter with `docker compose --profile notebook up notebook`, then
 open http://localhost:8888 and the
@@ -106,8 +106,8 @@ open http://localhost:8888 and the
 | --- | --- |
 | `GET /search?q=&limit=&channel=&tags=` | Text-to-frame search, `limit` 1 to 50, optional camera filter, optional tag filters (all must match) |
 | `GET /scenarios?tags=&limit=&channel=` | Browse moments that carry all the given tags, no text query |
-| `GET /tags` | Each tag with its number of samples |
-| `GET /coverage` | Coverage report: tag shares, per scene, co-occurrence, CAN coverage, redundancy |
+| `GET /tags` | Every rule tag with its number of samples (0 if it never fired) |
+| `GET /coverage` | Coverage report: tag shares, per scene, co-occurrence, CAN coverage, redundancy quantiles and histogram |
 | `GET /frames/{token}/image` | The camera image for a hit |
 | `GET /stats` | Row counts and how many frames are indexed |
 | `GET /health` | Checks the database connection (503 if it is down) |
@@ -172,15 +172,20 @@ numbers that fired it.
 tag (all 18 for `cut_in`) as labelled front-camera images; the sheets are generated locally
 and stay out of git (nuScenes images are CC BY-NC-SA), only the numbers are committed. The
 project owner judged all 125 hits by eye: right, wrong, or "can't tell from the image"
-(left out). An AI model judged the same hits blind; where both gave a yes/no answer they
-agreed on 73 of 94 (78%) before any discussion. The owner then re-checked every
-disagreement, and the table shows the owner's final labels. Samples are small, so read each
-number as a rough estimate. Recall is not measured (there is no ground truth for what the
-rules miss).
+(left out). An AI model judged the same hits as a second judge. For 13 of the 14 tags it
+judged blind, without seeing the owner's answers; on those, where both gave a yes/no answer,
+they agreed on 71 of 85 (84%) before any discussion. For `at_intersection` the model saw the
+owner's first answers before judging, so those pairs are not independent (2 of 9 agreed;
+73 of 94 over all 14 tags). The owner then re-checked every disagreement; the table shows
+the owner's final labels, which are the owner's own judgement. The CAN-based tags (stopped,
+turning, hard braking) were judged from camera images, which cannot show a speed, yaw rate
+or deceleration: for them "correct" means the images are consistent with the tag. Samples
+are small, so read each number as a rough estimate. Recall is not measured (there is no
+ground truth for what the rules miss).
 
 | Tag | What it means | Hits on mini (of 404) | Judged correct (owner) |
 | --- | --- | --- | --- |
-| at_intersection | ego inside a junction | 128 | 1 / 10 |
+| at_intersection | ego near or in a junction (see below) | 128 | 1 / 10 |
 | pedestrian_in_path | pedestrian ahead of our bumper, within 20 m, ±2.5 m | 52 | 9 / 10 (fixed, see below) |
 | pedestrian_on_crosswalk | pedestrian on a marked crosswalk within 30 m | 140 | 2 / 2 (8 can't tell) |
 | cyclist | person riding a bicycle within 30 m | 49 | 1 / 1 (9 can't tell) |
@@ -191,7 +196,7 @@ rules miss).
 | rain | scene description says it rains | 0 | 0 / 10 (fixed: 40 → 0) |
 | ego_lane_change | we moved into a neighbouring lane | 1 | 1 / 1 |
 | cut_in | another vehicle moved into our lane ahead | 2 | 2 / 18 (fixed: 18 → 2) |
-| first_in_line | stopped at a stop line, no vehicle in between | 67 | 10 / 10 |
+| first_in_line | stopped at a stop line, no vehicle in between (see below) | 67 | 10 / 10 |
 | congestion | slow, with 3+ vehicles ahead going our way | 0 | 0 / 3 (fixed: 3 → 0) |
 | night | front camera mean brightness below 90 | 108 | 10 / 10 |
 
@@ -219,15 +224,26 @@ below are what each fix does to the judged sample.
   junction"; the limit is documented rather than patched with a threshold that would only fit
   these samples.
 
+**What the judging could not test.** `first_in_line` was right on 10 of 10, but its "no
+vehicle between us and the stop line" check never decided anything on mini. Every stopped
+sample with a stop line ahead has the line 1.4 to 4.27 m ahead of the rear axle, inside the
+car's own length (nuScenes stop lines are areas the car stands on), so there is no room for
+another car and the check rejected 0 of 106 stopped samples. The 10 / 10 confirms "stopped
+at a stop line"; the queue check is covered by unit tests only, and mini never has our car
+stopped second in line.
+
 ### Coverage
 
-Facts from `GET /coverage` on mini (also on the UI's Coverage page):
+Facts from `GET /coverage` on mini (also on the UI's Coverage page, which also lists the
+tags with no hits, `rain` and `congestion`, and draws the similarity histogram):
 
 - **CAN data covers all 404 samples**, so no CAN-based tag is missing for lack of signals.
-- **Neighbouring frames are highly redundant:** of 2,364 pairs of consecutive keyframes from
-  the same camera, 913 (39%) have a CLIP cosine similarity above 0.95; the median is 0.93 and
-  the 90th percentile 0.99. This is why the top 5 search hits are often one scene, and it is
-  the measurement week 3's near-duplicate removal will start from.
+- **Neighbouring frames are very similar to CLIP:** over 2,364 pairs of consecutive
+  keyframes from the same camera, the cosine similarity has median 0.933, 90th percentile
+  0.987 and 99th percentile 0.996, and 913 pairs (39%) are above 0.95. 0.95 is a provisional
+  cut-off read off this distribution; nobody has yet looked at pairs on either side of it to
+  check that it means "near-duplicate". Week 3 does that check when it builds near-duplicate
+  removal. The distribution fits the top 5 search hits often being one scene.
 - **Tags are concentrated in a few scenes:** all 16 `turning_right` hits come from one car
   park (scene-0916), all `cut_in` and `hard_braking` hits from scene-0103, and 41 of the 67
   `first_in_line` hits from scene-0553. Ten scenes cannot show how common a situation is in
