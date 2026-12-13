@@ -38,6 +38,7 @@ def ingest() -> None:
 def index(
     reindex: Annotated[bool, typer.Option(help="Re-embed frames that already have one")] = False,
     batch_size: Annotated[int, typer.Option(help="Images per embedding batch")] = 32,
+    no_cache: Annotated[bool, typer.Option(help="Ignore the embedding cache")] = False,
 ) -> None:
     """Embed frames that have no embedding yet."""
     from scenario_miner.embedder import get_embedder
@@ -50,8 +51,12 @@ def index(
     engine = make_engine(settings.database_url)
     init_db(engine)
     embedder = get_embedder(settings.embedder)
-    n = index_frames(engine, embedder, settings.nuscenes_root, batch_size, reindex)
-    typer.echo(f"embedded: {n}")
+    result = index_frames(
+        engine, embedder, settings.nuscenes_root, batch_size, reindex, use_cache=not no_cache
+    )
+    typer.echo(
+        f"embeddings: {result.total} ({result.cached} from cache, {result.computed} computed)"
+    )
 
 
 @app.command()

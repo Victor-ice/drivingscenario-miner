@@ -11,6 +11,9 @@ from scenario_miner.db import EMBEDDING_DIM
 
 
 class Embedder(Protocol):
+    identity: str
+    """Names the model; part of the embedding-cache key."""
+
     def embed_images(self, paths: list[Path]) -> np.ndarray:
         """Return float32, L2-normalised vectors with shape (n, 512)."""
         ...
@@ -25,6 +28,7 @@ class ClipEmbedder:
         import open_clip
         import torch
 
+        self.identity = f"{model_name}/{pretrained}"
         self._torch = torch
         self.model, _, self.preprocess = open_clip.create_model_and_transforms(
             model_name, pretrained=pretrained
@@ -60,6 +64,7 @@ def _hash_vector(data: bytes, dim: int) -> np.ndarray:
 class HashEmbedder:
     def __init__(self, dim: int = EMBEDDING_DIM):
         self.dim = dim
+        self.identity = f"hash-{dim}"
 
     def embed_images(self, paths: list[Path]) -> np.ndarray:
         if not paths:

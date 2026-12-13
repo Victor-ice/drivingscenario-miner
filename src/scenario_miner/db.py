@@ -129,6 +129,16 @@ class ProcessedStep(Base):
     done_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class EmbeddingCache(Base):
+    """Image embedding keyed by SHA-256 of the image bytes and the embedder identity."""
+
+    __tablename__ = "embedding_cache"
+
+    content_hash: Mapped[str] = mapped_column(String, primary_key=True)
+    embedder: Mapped[str] = mapped_column(String, primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
+
+
 # Columns added after week 1: create_all never alters existing tables, so init_db adds them.
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("samples", "ego_yaw", "DOUBLE PRECISION"),
