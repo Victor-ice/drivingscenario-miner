@@ -36,11 +36,22 @@ def _hit(token: str, score=None) -> dict:
 
 COVERAGE = {
     "total_samples": 4,
-    "tags": [{"tag": "cyclist", "samples": 2, "share": 0.5}],
-    "by_scene": {"scene-0001": {"cyclist": 2}},
-    "cooccurrence": {"cyclist": {"cyclist": 2}},
+    "tags": [
+        {"tag": "cyclist", "samples": 2, "share": 0.5},
+        {"tag": "rain", "samples": 0, "share": 0.0},
+    ],
+    "by_scene": {"scene-0001": {"cyclist": 2, "rain": 0}},
+    "cooccurrence": {"cyclist": {"cyclist": 2, "rain": 0}, "rain": {"cyclist": 0, "rain": 0}},
     "can": {"with": 3, "without": 1},
-    "redundancy": {"pairs": 10, "quantiles": {"p50": 0.5, "p90": 0.8, "p99": 0.9}, "above_0_95": 1},
+    "redundancy": {
+        "pairs": 10,
+        "quantiles": {"p50": 0.5, "p90": 0.8, "p99": 0.9},
+        "above_0_95": 1,
+        "histogram": {
+            "below": 7,
+            "bins": [{"from": round(0.8 + i * 0.01, 2), "pairs": int(i == 19) * 3} for i in range(20)],
+        },
+    },
 }
 
 
@@ -93,6 +104,9 @@ def test_coverage_page_renders(monkeypatch):
     at.sidebar.radio[0].set_value("Coverage").run()
     assert not at.exception
     assert any("3 samples with CAN" in m.value for m in at.main.markdown)
+    assert any("Tags with no hits: rain." in m.value for m in at.main.markdown)
+    assert any("7 pairs below 0.80" in c.value for c in at.caption)
+    assert any("provisional" in m.value for m in at.main.markdown)
 
 
 def test_api_error_is_shown_not_raised(monkeypatch):

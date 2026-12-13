@@ -2,50 +2,89 @@
 
 from sqlalchemy import Engine, text
 
+from scenario_miner.tags.rules import RULES
+
+# Redundancy histogram: bins of this width from HIST_FROM up to 1.0; lower values are one count.
+HIST_FROM = 0.80
+HIST_STEP = 0.01
+HIST_BINS = 20
+
 
 def _total_samples(conn) -> int:
     return conn.execute(text("SELECT count(*) FROM samples")).scalar_one()
 
 
-def _tag_counts(conn) -> list[dict]:
+def _tag_names(conn) -> list[str]:
+    """Every rule tag, plus any other rule tag stored in the table: a tag with 0 hits still shows."""
+    stored = conn.execute(text("SELECT DISTINCT tag FROM tags WHERE source = 'rules'")).scalars()
+    return sorted(set(RULES) | set(stored))
+
+
+def _tag_counts(conn, names: list[str]) -> list[dict]:
     total = _total_samples(conn)
-    rows = conn.execute(
-        text(
-            "SELECT tag, count(DISTINCT sample_token) AS n FROM tags "
-            "WHERE source = 'rules' GROUP BY tag ORDER BY tag"
-        )
-    ).all()
-    return [{"tag": t, "samples": n, "share": n / total if total else 0.0} for t, n in rows]
+    counts = dict(
+        conn.execute(
+            text(
+                "SELECT tag, count(DISTINCT sample_token) FROM tags "
+                "WHERE source = 'rules' GROUP BY tag"
+            )
+        ).all()
+    )
+    return [
+        {"tag": t, "samples": counts.get(t, 0), "share": counts.get(t, 0) / total if total else 0.0}
+        for t in names
+    ]
 
 
 def tag_counts(engine: Engine) -> list[dict]:
-    """`[{"tag", "samples", "share"}]` sorted by tag; share = samples / all samples."""
+    """`[{"tag", "samples", "share"}]` for every rule tag (0 if it never fired), sorted by tag."""
     with engine.connect() as conn:
-        return _tag_counts(conn)
+        return _tag_counts(conn, _tag_names(conn))
+
+
+def _histogram(conn) -> dict:
+    """Pairs per similarity bin [from, from + HIST_STEP); 1.0 goes in the last bin."""
+    rows = conn.execute(
+        text(
+            "SELECT LEAST(floor((cosine - :lo) / :step)::int, :n - 1) AS bin, count(*) "
+            "FROM frame_similarity GROUP BY bin"
+        ),
+        {"lo": HIST_FROM, "step": HIST_STEP, "n": HIST_BINS},
+    ).all()
+    counts = dict(rows)
+    return {
+        "below": sum(n for b, n in counts.items() if b < 0),
+        "bins": [
+            {"from": round(HIST_FROM + i * HIST_STEP, 2), "pairs": counts.get(i, 0)}
+            for i in range(HIST_BINS)
+        ],
+    }
 
 
 def coverage_report(engine: Engine) -> dict:
     with engine.connect() as conn:
         total = _total_samples(conn)
-        by_scene: dict[str, dict[str, int]] = {}
+        names = _tag_names(conn)
+        scenes = conn.execute(text("SELECT name FROM scenes ORDER BY name")).scalars().all()
+        by_scene = {s: dict.fromkeys(names, 0) for s in scenes}
         for scene, tag, n in conn.execute(
             text(
                 "SELECT s.name, t.tag, count(DISTINCT t.sample_token) "
                 "FROM tags t JOIN samples sa ON sa.token = t.sample_token "
                 "JOIN scenes s ON s.token = sa.scene_token "
-                "WHERE t.source = 'rules' GROUP BY s.name, t.tag ORDER BY s.name, t.tag"
+                "WHERE t.source = 'rules' GROUP BY s.name, t.tag"
             )
         ):
-            by_scene.setdefault(scene, {})[tag] = n
-        cooccurrence: dict[str, dict[str, int]] = {}
+            by_scene[scene][tag] = n
+        cooccurrence = {a: dict.fromkeys(names, 0) for a in names}
         for a, b, n in conn.execute(
             text(
                 "SELECT a.tag, b.tag, count(*) FROM tags a JOIN tags b "
                 "ON a.sample_token = b.sample_token AND a.source = 'rules' AND b.source = 'rules' "
-                "GROUP BY a.tag, b.tag ORDER BY a.tag, b.tag"
+                "GROUP BY a.tag, b.tag"
             )
         ):
-            cooccurrence.setdefault(a, {})[b] = n
+            cooccurrence[a][b] = n
         with_can = conn.execute(
             text("SELECT count(*) FROM ego_states WHERE has_can")
         ).scalar_one()
@@ -58,7 +97,8 @@ def coverage_report(engine: Engine) -> dict:
                 "count(*) FILTER (WHERE cosine > 0.95) FROM frame_similarity"
             )
         ).one()
-        tags = _tag_counts(conn)
+        histogram = _histogram(conn)
+        tags = _tag_counts(conn, names)
     return {
         "total_samples": total,
         "tags": tags,
@@ -68,6 +108,8 @@ def coverage_report(engine: Engine) -> dict:
         "redundancy": {
             "pairs": pairs,
             "quantiles": {"p50": p50, "p90": p90, "p99": p99},
+            # 0.95 is a provisional cut-off read off the distribution, not yet checked by eye
             "above_0_95": above,
+            "histogram": histogram,
         },
     }

@@ -14,6 +14,7 @@ from scenario_miner.embedder import HashEmbedder
 from scenario_miner.index import index_frames
 from scenario_miner.ingest import ingest
 from scenario_miner.nuscenes import load_tables
+from scenario_miner.tags.rules import RULES
 
 
 @pytest.fixture
@@ -143,7 +144,15 @@ def test_scenarios_browse_and_tags_endpoint(client, engine):
     _add_tags(engine, [("sample-1-1", "a"), ("sample-1-1", "b"), ("sample-1-2", "a")])
     hits = client.get("/scenarios", params={"tags": ["a", "b"], "channel": "CAM_FRONT"}).json()
     assert len(hits) == 1 and hits[0]["score"] is None and hits[0]["tags"] == ["a", "b"]
-    assert [t["tag"] for t in client.get("/tags").json()] == ["a", "b"]
+    counts = {t["tag"]: t["samples"] for t in client.get("/tags").json()}
+    assert {k: v for k, v in counts.items() if v} == {"a": 2, "b": 1}
+
+
+def test_tags_endpoint_lists_rules_without_hits(client, engine):
+    _add_tags(engine, [("sample-1-1", "cyclist")])
+    counts = {t["tag"]: t["samples"] for t in client.get("/tags").json()}
+    assert set(counts) == set(RULES)
+    assert counts["cyclist"] == 1 and counts["rain"] == 0 and counts["congestion"] == 0
 
 
 def test_hit_lists_its_tags(client, engine):
@@ -186,7 +195,8 @@ def test_coverage_empty_database(engine):
     body = client.get("/coverage")
     assert body.status_code == 200
     rep = body.json()
-    assert rep["total_samples"] == 0 and rep["tags"] == []
+    assert rep["total_samples"] == 0
+    assert {t["tag"]: t["samples"] for t in rep["tags"]} == dict.fromkeys(RULES, 0)
     assert rep["can"] == {"with": 0, "without": 0}
     assert rep["redundancy"]["pairs"] == 0
     assert rep["redundancy"]["quantiles"] == {"p50": None, "p90": None, "p99": None}

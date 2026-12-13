@@ -69,6 +69,9 @@ def coverage_page() -> None:
     shares = pd.DataFrame(report["tags"]).set_index("tag")
     st.subheader("Share of samples per tag")
     st.bar_chart(shares["share"])
+    no_hits = [t["tag"] for t in report["tags"] if t["samples"] == 0]
+    if no_hits:
+        st.write("Tags with no hits: " + ", ".join(no_hits) + ".")
 
     st.subheader("Tag by scene (number of samples)")
     by_scene = pd.DataFrame(report["by_scene"]).fillna(0).astype(int)
@@ -83,8 +86,20 @@ def coverage_page() -> None:
 
     st.subheader("Redundancy (similarity of neighbouring frames)")
     red = report["redundancy"]
-    st.write(f"{red['pairs']} pairs compared; {red['above_0_95']} above 0.95 similarity.")
+    st.write(
+        f"{red['pairs']} pairs of consecutive frames (same camera) compared; "
+        f"{red['above_0_95']} above 0.95 cosine similarity. 0.95 is a provisional cut-off "
+        "read off this distribution, not yet checked by looking at pairs."
+    )
     st.table(pd.DataFrame([red["quantiles"]], index=["similarity"]))
+    hist = red["histogram"]
+    bins = pd.DataFrame(hist["bins"])
+    bins.index = [f"{b:.2f}" for b in bins["from"]]
+    st.caption(
+        f"Pairs per similarity bin (0.01 wide, labelled by its lower edge); "
+        f"{hist['below']} pairs below {hist['bins'][0]['from']:.2f} are not drawn."
+    )
+    st.bar_chart(bins["pairs"])
 
 
 st.set_page_config(page_title="Driving Scenario Miner", layout="wide")
