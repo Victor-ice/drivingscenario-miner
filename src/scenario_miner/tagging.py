@@ -49,9 +49,7 @@ def run_tagging(engine: Engine, data_root: Path) -> dict[str, int]:
     contexts = build_contexts(engine, data_root)
     no_heading = sum(not c.has_heading for c in contexts)
     if no_heading:
-        log.warning(
-            "%d samples have no ego heading; run `scenario-miner ingest` first", no_heading
-        )
+        log.warning("%d samples have no ego heading; run `scenario-miner ingest` first", no_heading)
     counts = {name: 0 for name in RULES}
     tag_rows = []
     for ctx in contexts:

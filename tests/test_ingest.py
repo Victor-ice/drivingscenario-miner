@@ -81,8 +81,16 @@ def test_init_db_upgrades_week1_schema_in_place(engine, dataset_root):
 WEEK1_COLUMNS = {
     "scenes": {"token", "name", "description", "location", "n_samples"},
     "samples": {"token", "scene_token", "timestamp", "ego_x", "ego_y", "ego_z"},
-    "frames": {"token", "sample_token", "channel", "filename", "timestamp", "width", "height",
-               "embedding"},
+    "frames": {
+        "token",
+        "sample_token",
+        "channel",
+        "filename",
+        "timestamp",
+        "width",
+        "height",
+        "embedding",
+    },
     "annotations": {"token", "sample_token", "category", "category_group"},
 }
 
@@ -92,4 +100,3 @@ def test_added_columns_cover_every_column_since_week1():
     for name, week1 in WEEK1_COLUMNS.items():
         model = {col.name for col in Base.metadata.tables[name].columns}
         assert {(name, c) for c in model - week1} == {(t, c) for t, c in added if t == name}
-

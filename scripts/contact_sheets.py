@@ -67,8 +67,7 @@ RULE_LINES = {
     "about that distance ahead.",
     "first_in_line": "y if our car is stopped at (or within about 15 m of) a stop line ahead, "
     "with no vehicle between us and the line (first in the queue).",
-    "congestion": "y if the car is moving slowly in dense traffic with several vehicles "
-    "ahead.",
+    "congestion": "y if the car is moving slowly in dense traffic with several vehicles ahead.",
     "night": "y if the image is a night scene (dark).",
 }
 
@@ -165,10 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     ]
     summary: dict[str, int] = {}
     with Session(engine) as s:
-        samples = {
-            smp.token: smp
-            for smp in s.scalars(select(Sample))
-        }
+        samples = {smp.token: smp for smp in s.scalars(select(Sample))}
         scenes = {sc.token: sc.name for sc in s.scalars(select(Scene))}
         front = {
             f.sample_token: f.filename
@@ -214,8 +210,9 @@ def main(argv: list[str] | None = None) -> int:
                 info = short_detail(tag, t.detail)
                 if tag == "cut_in":
                     info = info.replace("lat ", "lateral ")
-                cur = tile(root / front[smp.token] if smp.token in front else None,
-                           [head, info, "now"])
+                cur = tile(
+                    root / front[smp.token] if smp.token in front else None, [head, info, "now"]
+                )
                 if tag in EARLIER_S:
                     prev = earlier(smp, EARLIER_S[tag])
                     tiles.append(

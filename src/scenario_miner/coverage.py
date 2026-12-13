@@ -85,9 +85,7 @@ def coverage_report(engine: Engine) -> dict:
             )
         ):
             cooccurrence[a][b] = n
-        with_can = conn.execute(
-            text("SELECT count(*) FROM ego_states WHERE has_can")
-        ).scalar_one()
+        with_can = conn.execute(text("SELECT count(*) FROM ego_states WHERE has_can")).scalar_one()
         pairs, p50, p90, p99, above = conn.execute(
             text(
                 "SELECT count(*), "

@@ -14,9 +14,7 @@ def _upsert(conn, model, rows: list) -> int:
         return 0
     stmt = insert(model)
     # Update every column except the key and the (separately computed) embedding.
-    update_cols = [
-        c.name for c in model.__table__.columns if c.name not in ("token", "embedding")
-    ]
+    update_cols = [c.name for c in model.__table__.columns if c.name not in ("token", "embedding")]
     stmt = stmt.on_conflict_do_update(
         index_elements=["token"], set_={c: stmt.excluded[c] for c in update_cols}
     )

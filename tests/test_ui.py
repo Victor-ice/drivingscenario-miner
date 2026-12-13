@@ -28,9 +28,15 @@ def _images(node) -> list:
 
 def _hit(token: str, score=None) -> dict:
     return {
-        "frame_token": token, "scene_name": "scene-0001", "scene_description": "d",
-        "channel": "CAM_FRONT", "timestamp": 1, "score": score,
-        "image_url": f"/frames/{token}/image", "object_counts": {"car": 2}, "tags": ["cyclist"],
+        "frame_token": token,
+        "scene_name": "scene-0001",
+        "scene_description": "d",
+        "channel": "CAM_FRONT",
+        "timestamp": 1,
+        "score": score,
+        "image_url": f"/frames/{token}/image",
+        "object_counts": {"car": 2},
+        "tags": ["cyclist"],
     }
 
 

@@ -162,11 +162,7 @@ def cut_in(ctx: SampleContext) -> dict | None:
         if not _same_direction(b):  # crossing or oncoming traffic passes our lane, never joins it
             continue
         earlier = [
-            abs(
-                float(
-                    to_ego(np.array([[pb.gx, pb.gy]]), ctx.ego_x, ctx.ego_y, ctx.ego_yaw)[0][1]
-                )
-            )
+            abs(float(to_ego(np.array([[pb.gx, pb.gy]]), ctx.ego_x, ctx.ego_y, ctx.ego_yaw)[0][1]))
             for p in recent
             for pb in p.boxes
             if pb.instance_token == b.instance_token
