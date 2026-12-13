@@ -22,12 +22,30 @@ def _upsert(conn, model, rows: list) -> int:
     return len(rows)
 
 
-def ingest(engine: Engine, tables: NuScenesTables) -> dict[str, int]:
-    """Upsert all tables in FK order within one transaction; return row counts."""
+def ingest(
+    engine: Engine, tables: NuScenesTables, scene_names: set[str] | None = None
+) -> dict[str, int]:
+    """Upsert tables in FK order within one transaction; return row counts.
+
+    With scene_names, only those scenes and their samples, frames and annotations are written.
+    """
+    scenes, samples, frames, annotations = (
+        tables.scenes,
+        tables.samples,
+        tables.frames,
+        tables.annotations,
+    )
+    if scene_names is not None:
+        scenes = [s for s in scenes if s.name in scene_names]
+        scene_tokens = {s.token for s in scenes}
+        samples = [s for s in samples if s.scene_token in scene_tokens]
+        sample_tokens = {s.token for s in samples}
+        frames = [f for f in frames if f.sample_token in sample_tokens]
+        annotations = [a for a in annotations if a.sample_token in sample_tokens]
     with engine.begin() as conn:
         return {
-            "scenes": _upsert(conn, Scene, tables.scenes),
-            "samples": _upsert(conn, Sample, tables.samples),
-            "frames": _upsert(conn, Frame, tables.frames),
-            "annotations": _upsert(conn, Annotation, tables.annotations),
+            "scenes": _upsert(conn, Scene, scenes),
+            "samples": _upsert(conn, Sample, samples),
+            "frames": _upsert(conn, Frame, frames),
+            "annotations": _upsert(conn, Annotation, annotations),
         }

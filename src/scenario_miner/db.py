@@ -1,10 +1,13 @@
 """SQLAlchemy models and schema setup for PostgreSQL + pgvector."""
 
+from datetime import datetime
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     ARRAY,
     BigInteger,
     Boolean,
+    DateTime,
     Engine,
     ForeignKey,
     Index,
@@ -12,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -112,6 +116,17 @@ class FrameSimilarity(Base):
     frame_token: Mapped[str] = mapped_column(ForeignKey("frames.token"), primary_key=True)
     prev_frame_token: Mapped[str] = mapped_column(ForeignKey("frames.token"))
     cosine: Mapped[float] = mapped_column()
+
+
+class ProcessedStep(Base):
+    """A pipeline step finished for a scene at a given version (drives incremental runs)."""
+
+    __tablename__ = "processed_steps"
+
+    scene_name: Mapped[str] = mapped_column(String, primary_key=True)
+    step: Mapped[str] = mapped_column(String, primary_key=True)
+    version: Mapped[str] = mapped_column(String, primary_key=True)
+    done_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 # Columns added after week 1: create_all never alters existing tables, so init_db adds them.

@@ -100,3 +100,16 @@ def test_added_columns_cover_every_column_since_week1():
     for name, week1 in WEEK1_COLUMNS.items():
         model = {col.name for col in Base.metadata.tables[name].columns}
         assert {(name, c) for c in model - week1} == {(t, c) for t, c in added if t == name}
+
+
+def test_ingest_scene_filter_only_writes_those_scenes(engine, dataset_root):
+    result = ingest(engine, load_tables(dataset_root, "v1.0-mini"), {"scene-0001"})
+    assert result == {"scenes": 1, "samples": 2, "frames": 4, "annotations": result["annotations"]}
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT name FROM scenes")).scalars().all() == ["scene-0001"]
+        assert conn.execute(text("SELECT count(*) FROM samples")).scalar_one() == 2
+        assert conn.execute(text("SELECT count(*) FROM frames")).scalar_one() == 4
+        other = conn.execute(
+            text("SELECT count(*) FROM annotations WHERE sample_token LIKE 'sample-2-%'")
+        ).scalar_one()
+    assert other == 0

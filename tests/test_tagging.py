@@ -8,7 +8,7 @@ from scenario_miner.cli import app as cli_app
 from scenario_miner.config import get_settings
 from scenario_miner.ingest import ingest
 from scenario_miner.nuscenes import load_tables
-from scenario_miner.tagging import run_tagging
+from scenario_miner.tagging import pending_tag_scenes, run_tagging
 from scenario_miner.tags.context import build_contexts
 from tests.fixtures import make_can_bus, make_city_map
 
@@ -200,3 +200,83 @@ def test_front_brightness_in_context(engine, dataset_root):
     _setup(engine, dataset_root)
     ctxs = build_contexts(engine, dataset_root)
     assert all(c.front_brightness is not None and 0 <= c.front_brightness <= 255 for c in ctxs)
+
+
+def _snapshot(engine):
+    with engine.connect() as conn:
+        tags = conn.execute(text("SELECT sample_token, tag, detail FROM tags ORDER BY 1, 2")).all()
+        sims = conn.execute(
+            text("SELECT frame_token, prev_frame_token, cosine FROM frame_similarity ORDER BY 1")
+        ).all()
+        egos = conn.execute(text("SELECT sample_token FROM ego_states ORDER BY 1")).scalars().all()
+    return tags, sims, egos
+
+
+def _embed_all(engine):
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE frames SET embedding = (SELECT array_agg(CASE WHEN g = 1 + (length(token)"
+                " + ascii(right(token, 1))) % 5 THEN 1.0 ELSE 0.1 END) FROM generate_series(1, 512)"
+                " AS g)::vector"
+            )
+        )
+
+
+def test_per_scene_tagging_equals_full_tagging(engine, dataset_root):
+    _setup(engine, dataset_root)
+    _embed_all(engine)
+    run_tagging(engine, dataset_root)
+    full = _snapshot(engine)
+    assert full[1] and full[0]
+    with engine.begin() as conn:
+        for t in ("tags", "frame_similarity", "ego_states"):
+            conn.execute(text(f"DELETE FROM {t}"))
+    run_tagging(engine, dataset_root, {"scene-0001"})
+    run_tagging(engine, dataset_root, {"scene-0002"})
+    assert _snapshot(engine) == full
+
+
+def test_filtered_tagging_leaves_other_scenes_untouched(engine, dataset_root):
+    _setup(engine, dataset_root)
+    _embed_all(engine)
+    run_tagging(engine, dataset_root)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO tags (sample_token, tag, source, version, detail) VALUES"
+                " ('sample-2-1', 'marker', 'rules', 'rules-v2', '{}')"
+            )
+        )
+        conn.execute(text("DELETE FROM tags WHERE sample_token = 'sample-1-1'"))
+    sims_before = _snapshot(engine)[1]
+    run_tagging(engine, dataset_root, {"scene-0001"})
+    rows = _tags(engine)
+    assert ("sample-2-1", "marker") in {(r[0], r[1]) for r in rows}
+    assert ("sample-1-1", "pedestrian_in_path") in {(r[0], r[1]) for r in rows}
+    assert _snapshot(engine)[1] == sims_before
+
+
+def test_pending_tag_scenes_clears_after_tagging_even_with_zero_tags(engine, dataset_root):
+    _setup(engine, dataset_root)
+    both = {"scene-0001", "scene-0002"}
+    assert pending_tag_scenes(engine, both) == both
+    run_tagging(engine, dataset_root, {"scene-0002"})
+    assert pending_tag_scenes(engine, both) == {"scene-0001"}
+    run_tagging(engine, dataset_root, {"scene-0001"})
+    assert pending_tag_scenes(engine, both) == set()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE processed_steps SET version = 'rules-v1'"))
+    assert pending_tag_scenes(engine, both) == both
+
+
+def test_retagging_a_scene_does_not_duplicate_rows(engine, dataset_root):
+    _setup(engine, dataset_root)
+    _embed_all(engine)
+    run_tagging(engine, dataset_root, {"scene-0001"})
+    first = _snapshot(engine)
+    run_tagging(engine, dataset_root, {"scene-0001"})
+    assert _snapshot(engine) == first
+    with engine.connect() as conn:
+        n = conn.execute(text("SELECT count(*) FROM processed_steps")).scalar_one()
+    assert n == 1

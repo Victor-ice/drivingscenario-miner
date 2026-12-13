@@ -1,0 +1,8 @@
+# Data drops: each drop is a batch of nuScenes scenes processed as one pipeline run.
+[[drop]]
+name = "drop1"
+scenes = ["scene-0061", "scene-0103", "scene-0553", "scene-0655", "scene-0757"]
+
+[[drop]]
+name = "drop2"
+scenes = ["scene-0796", "scene-0916", "scene-1077", "scene-1094", "scene-1100"]

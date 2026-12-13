@@ -101,11 +101,16 @@ def front_brightness(path: Path) -> float | None:
         return None
 
 
-def build_contexts(engine: Engine, data_root: Path) -> list[SampleContext]:
-    """One context per sample, ordered by scene then time."""
+def build_contexts(
+    engine: Engine, data_root: Path, scene_names: set[str] | None = None
+) -> list[SampleContext]:
+    """One context per sample, ordered by scene then time (only scene_names if given)."""
     contexts: list[SampleContext] = []
     with Session(engine) as session:
-        scenes = session.scalars(select(Scene).order_by(Scene.name)).all()
+        query = select(Scene).order_by(Scene.name)
+        if scene_names is not None:
+            query = query.where(Scene.name.in_(scene_names))
+        scenes = session.scalars(query).all()
         for scene in scenes:
             samples = session.scalars(
                 select(Sample).where(Sample.scene_token == scene.token).order_by(Sample.timestamp)
