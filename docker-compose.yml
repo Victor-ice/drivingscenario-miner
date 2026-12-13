@@ -56,6 +56,82 @@ services:
     ports:
       - "127.0.0.1:8888:8888"
 
+  # --- week 3: the orchestrated pipeline -------------------------------------------------------
+
+  # Prefect dashboard + API (flow runs, task retries, logs): http://localhost:4200
+  prefect-server:
+    image: prefecthq/prefect:3.9.8-python3.12  # same version as the prefect pin in pyproject.toml
+    command: prefect server start --host 0.0.0.0
+    environment:
+      PREFECT_UI_API_URL: http://localhost:4200/api  # what the browser calls
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+    volumes:
+      - prefect-data:/root/.prefect  # run history survives restarts
+    ports:
+      - "127.0.0.1:4200:4200"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4200/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  # The pipeline's route to Postgres (toxiproxy:5433 -> db:5432); `--inject-outage` disables
+  # this proxy through its API so connections are refused for real.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    command: ["-host=0.0.0.0", "-config", "/config/toxiproxy.json"]
+    volumes:
+      - ./docker/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:8474:8474"  # API only; the proxy port 5433 stays inside the Compose network
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Local target of the failure webhook: prints ALERT lines, GET /alerts lists the last 20.
+  alert-inbox:
+    build: .
+    image: scenario-miner:dev
+    command: uvicorn scenario_miner.alert_inbox:app --host 0.0.0.0 --port 8600
+    volumes:
+      - .:/app
+    ports:
+      - "127.0.0.1:8600:8600"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8600/alerts', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-off pipeline runs: docker compose run --rm pipeline scenario-miner demo --inject-outage
+  pipeline:
+    <<: *app
+    profiles: [pipeline]
+    command: scenario-miner demo --inject-outage
+    environment:
+      <<: *app-env
+      PIPELINE_DATABASE_URL: postgresql+psycopg://miner:miner@toxiproxy:5433/scenario_miner
+      PREFECT_API_URL: http://prefect-server:4200/api
+      PREFECT_UI_URL: http://localhost:4200  # links printed for the host's browser
+      TOXIPROXY_URL: http://toxiproxy:8474
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://alert-inbox:8600/alert}  # or a Slack URL
+    depends_on:
+      db:
+        condition: service_healthy
+      prefect-server:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+      alert-inbox:
+        condition: service_healthy
+
 volumes:
   pgdata:
   model-cache:
+  prefect-data:

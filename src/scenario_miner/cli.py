@@ -1,12 +1,23 @@
 """`scenario-miner` command line."""
 
 import logging
-from typing import Annotated
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC
+from enum import StrEnum
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated
 
+import httpx
 import typer
+from sqlalchemy import Engine, text
 
-from scenario_miner.config import get_settings
+from scenario_miner.config import Settings, get_settings
 from scenario_miner.db import init_db, make_engine
+
+if TYPE_CHECKING:
+    from scenario_miner.pipeline import DropResult
 
 app = typer.Typer(help="Driving scenario miner", no_args_is_help=True)
 
@@ -72,6 +83,387 @@ def tag() -> None:
     init_db(engine)
     for name, count in run_tagging(engine, settings.nuscenes_root).items():
         typer.echo(f"{name}: {count}")
+
+
+# --- pipeline: drops, demo, snapshots ---------------------------------------------------------
+
+
+class OutageMode(StrEnum):
+    none = "none"
+    short = "short"
+    permanent = "permanent"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n:,} {word}" if n == 1 else f"{n:,} {word}s"
+
+
+def render_unchanged(result: "DropResult") -> str:
+    """The line for a drop an existing snapshot already covers."""
+    return f"{result.drop}: 0 new scenes, snapshot v{result.unchanged_version} unchanged"
+
+
+def render_drop_summary(result: "DropResult", run_url: str | None) -> list[str]:
+    """The terminal summary of a drop that produced a new snapshot."""
+    diff, snap = result.diff or {}, result.snapshot
+    lines = [
+        f"{result.drop}: {_plural(result.new_scenes, 'new scene')}, "
+        f"{diff.get('new_frames', 0):,} frames"
+    ]
+    if result.index is not None:
+        index = result.index
+        lines.append(
+            f"  embeddings: {index.total:,} ({index.cached:,} from cache, "
+            f"{index.computed:,} computed)"
+        )
+    deltas = sorted(diff.get("tag_deltas", {}).items(), key=lambda td: (-td[1], td[0]))
+    new_tags = ", ".join(f"{tag} {delta:+,d}" for tag, delta in deltas if delta)
+    lines.append(f"  new tags: {new_tags or 'none'}")
+    lines.append(f"  near-duplicates marked: {diff.get('near_duplicates_marked', 0):,}")
+    if snap is not None:
+        lines.append(
+            f"  snapshot v{snap.version} saved (code {snap.code_fingerprint[:7]}, "
+            f"{snap.rules_version}, {snap.embedder})"
+        )
+    if run_url:
+        lines.append(f"  dashboard: {run_url}")
+    return lines
+
+
+# Live terminal output while a flow runs. Our own run-log lines at WARNING and up (attempt
+# failures, the outage notices) are shown, plus the INFO lines of these functions (a recovered
+# attempt, the database route coming back). Prefect's engine messages (state changes, raw
+# driver errors, tracebacks) only go to the dashboard, which keeps every log line.
+_PKG_DIR = Path(__file__).resolve().parent
+_RUN_LOGGERS = ("prefect.flow_runs", "prefect.task_runs")
+_LIVE_INFO_FUNCS = frozenset({"_attempt", "restore"})
+
+
+class _LiveFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name.startswith(_RUN_LOGGERS):
+            ours = Path(record.pathname).resolve().is_relative_to(_PKG_DIR)
+            return ours and (
+                record.levelno >= logging.WARNING or record.funcName in _LIVE_INFO_FUNCS
+            )
+        return record.levelno >= logging.WARNING  # other Prefect loggers: problems only
+
+
+class _EchoHandler(logging.Handler):
+    """Indented message only (no timestamp, no traceback), to the current stdout."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            prefix = "  " if record.name.startswith(_RUN_LOGGERS) else "  prefect: "
+            typer.echo(prefix + record.getMessage())
+        except Exception:  # noqa: BLE001 - logging must never break the run
+            self.handleError(record)
+
+
+@contextmanager
+def _live_run_output() -> Iterator[None]:
+    """Route Prefect's console output through _LiveFilter for the duration of a flow run, and
+    keep library INFO chatter (e.g. per-batch embedding progress) out of the terminal."""
+    prefect_logger, root = logging.getLogger("prefect"), logging.getLogger()
+    handler = _EchoHandler()
+    handler.addFilter(_LiveFilter())
+    saved = prefect_logger.propagate, root.level
+    prefect_logger.addHandler(handler)
+    prefect_logger.propagate = False
+    root.setLevel(logging.WARNING)
+    try:
+        yield
+    finally:
+        prefect_logger.removeHandler(handler)
+        prefect_logger.propagate, _ = saved
+        root.setLevel(saved[1])
+
+
+def ensure_route_up(toxiproxy_url: str) -> str | None:
+    """Re-enable the pipeline's database route if a killed run left it down (toxiproxy).
+
+    No-op (None) when no toxiproxy is configured or reachable; otherwise returns a line to
+    print when it had to act."""
+    from scenario_miner.outage import ToxiproxyOutage
+
+    if not toxiproxy_url:
+        return None
+    proxy = ToxiproxyOutage(toxiproxy_url, timeout=2.0)
+    try:
+        if proxy.is_enabled():
+            return None
+    except (httpx.HTTPError, ValueError, KeyError):
+        return None  # no toxiproxy here (e.g. outside Compose): nothing to repair
+    try:
+        proxy.enable()
+    except httpx.HTTPError as exc:
+        return f"database route is down and could not be re-enabled: {type(exc).__name__}"
+    return "database route was left down by an interrupted run - re-enabled it"
+
+
+def inbox_alerts_url(webhook_url: str) -> str | None:
+    """`GET /alerts` of the local alert inbox the webhook posts to, or None for another target
+    (such as Slack)."""
+    try:
+        url = httpx.URL(webhook_url)
+    except Exception:  # noqa: BLE001
+        return None
+    path = url.path.rstrip("/")
+    return str(url.copy_with(path=path + "s")) if path.endswith("/alert") else None
+
+
+def _echo_alert(webhook_url: str, flow_run_id: str) -> None:
+    """Show the alert this failed run sent, read back from the alert inbox."""
+    inbox = inbox_alerts_url(webhook_url)
+    if inbox is None:
+        typer.echo("alert sent to the configured webhook (not the local alert inbox)")
+        return
+    where = f"{httpx.URL(inbox).scheme}://{httpx.URL(inbox).netloc.decode()}"
+    try:
+        response = httpx.get(inbox, timeout=5.0)
+        response.raise_for_status()
+        alerts = response.json()
+    except Exception as exc:  # noqa: BLE001 - the run already failed; never crash here
+        typer.echo(
+            f"alert inbox not reachable at {where} ({type(exc).__name__}); "
+            "start it with `docker compose up -d alert-inbox`"
+        )
+        return
+    mine = [a for a in alerts if flow_run_id in str(a.get("run_url", ""))]
+    if mine:
+        typer.echo(f"alert received: {mine[-1].get('text', '')}")
+    else:
+        typer.echo(f"no alert for this run in the alert inbox at {where}")
+
+
+def _failure_reason(exc: object) -> str:
+    from sqlalchemy.exc import OperationalError
+
+    if isinstance(exc, OperationalError):
+        return "database unreachable"
+    if isinstance(exc, BaseException):
+        message = str(exc).strip().splitlines()
+        return f"{type(exc).__name__}: {message[0]}" if message else type(exc).__name__
+    return str(exc)
+
+
+def _prepare_pipeline(settings: Settings) -> None:
+    """Before any run: schema up to date (the flow does not create tables) and the database
+    route through toxiproxy up, in case an earlier run was killed mid-outage."""
+    engine = make_engine(settings.database_url)
+    try:
+        init_db(engine)
+    finally:
+        engine.dispose()
+    message = ensure_route_up(settings.toxiproxy_url)
+    if message:
+        typer.echo(message)
+
+
+def _check_drop(settings: Settings, name: str) -> None:
+    from scenario_miner.drops import get_drop, load_drops
+
+    try:
+        get_drop(load_drops(settings.drops_file), name)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+def _run_drop(settings: Settings, name: str, outage: OutageMode) -> bool:
+    """Run the flow for one drop, print its summary; False when the run failed."""
+    from scenario_miner.pipeline import process_drop
+
+    typer.echo(f"running {name} ...")
+    with _live_run_output():
+        state = process_drop(name, outage.value, return_state=True)
+    run_id = str(state.state_details.flow_run_id)
+    run_url = f"{settings.prefect_ui_url.rstrip('/')}/runs/flow-run/{run_id}"
+    if not state.is_completed():
+        reason = _failure_reason(state.result(raise_on_failure=False))
+        typer.echo(f"{name}: run failed ({reason})")
+        typer.echo(f"  dashboard: {run_url}")
+        _echo_alert(settings.alert_webhook_url, run_id)
+        return False
+    result: DropResult = state.result()
+    if result.unchanged_version is not None:
+        typer.echo(render_unchanged(result))
+    else:
+        for line in render_drop_summary(result, run_url):
+            typer.echo(line)
+    return True
+
+
+@app.command("run-drop")
+def run_drop(
+    name: Annotated[str, typer.Argument(help="Drop name from drops.toml, e.g. drop1")],
+    inject_outage: Annotated[
+        OutageMode,
+        typer.Option(help="Take the database route down for real before indexing"),
+    ] = OutageMode.none,
+) -> None:
+    """Process one data drop with the Prefect flow and print its summary."""
+    settings = get_settings()
+    _check_drop(settings, name)
+    _prepare_pipeline(settings)
+    if not _run_drop(settings, name, inject_outage):
+        raise typer.Exit(1)
+
+
+@app.command()
+def demo(
+    inject_outage: Annotated[
+        bool, typer.Option("--inject-outage", help="Short simulated outage during drop 2")
+    ] = False,
+) -> None:
+    """The two-minute demo: drop 1, drop 2 (optionally through an outage), drop 1 again."""
+    from scenario_miner.drops import load_drops
+
+    settings = get_settings()
+    drops = load_drops(settings.drops_file)
+    if len(drops) < 2:
+        typer.echo(f"error: the demo needs two drops in {settings.drops_file}", err=True)
+        raise typer.Exit(1)
+    first, second = drops[0].name, drops[1].name
+    plan = [
+        (first, OutageMode.none),
+        (second, OutageMode.short if inject_outage else OutageMode.none),
+        (first, OutageMode.none),
+    ]
+    _prepare_pipeline(settings)
+    for name, outage in plan:
+        if not _run_drop(settings, name, outage):
+            raise typer.Exit(1)
+
+
+def _version(value: str) -> int:
+    match = re.fullmatch(r"v?(\d+)", value.strip())
+    if not match:
+        raise typer.BadParameter(f"expected a snapshot version like v2 or 2, got {value!r}")
+    return int(match.group(1))
+
+
+def _engine(settings: Settings) -> Engine:
+    engine = make_engine(settings.database_url)
+    init_db(engine)
+    return engine
+
+
+@app.command("snapshots")
+def list_snapshot_versions() -> None:
+    """List the dataset snapshots."""
+    from scenario_miner.snapshots import list_snapshots
+
+    snaps = list_snapshots(_engine(get_settings()))
+    if not snaps:
+        typer.echo("no snapshots yet: run `scenario-miner run-drop drop1`")
+        return
+    header = [
+        "version",
+        "drop",
+        "created (UTC)",
+        "scenes",
+        "frames",
+        "near-duplicates",
+        "code",
+        "git",
+    ]
+    rows = [
+        [
+            f"v{s.version}",
+            s.drop_name,
+            s.created_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S") if s.created_at else "-",
+            f"{s.counts.get('scenes', 0):,}",
+            f"{s.counts.get('frames', 0):,}",
+            f"{s.counts.get('near_duplicates', 0):,}",
+            s.code_fingerprint[:7],
+            s.git_commit[:7],
+        ]
+        for s in snaps
+    ]
+    widths = [max(len(r[i]) for r in [header, *rows]) for i in range(len(header))]
+    for row in [header, *rows]:
+        typer.echo("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+
+
+@app.command()
+def verify(
+    version: Annotated[str, typer.Argument(help="Snapshot version, e.g. v2")],
+) -> None:
+    """Rebuild a snapshot's results from its recorded inputs and compare (exit 1 on mismatch)."""
+    from scenario_miner.embedder import get_embedder
+    from scenario_miner.snapshots import verify_snapshot
+
+    number = _version(version)
+    settings = get_settings()
+    result = verify_snapshot(
+        _engine(settings),
+        settings.nuscenes_root,
+        settings.nuscenes_version,
+        number,
+        get_embedder(settings.embedder),
+        settings.repo_root,
+    )
+    for line in result.lines:
+        typer.echo(line)
+    if not result.ok:
+        raise typer.Exit(1)
+
+
+@app.command("export-snapshot")
+def export_snapshot(
+    version: Annotated[str, typer.Argument(help="Snapshot version, e.g. v2")],
+    out_dir: Annotated[Path, typer.Option(help="Directory for v<N>.json")] = Path("snapshots"),
+) -> None:
+    """Write a snapshot's readable JSON manifest (tokens and hashes, no images)."""
+    from scenario_miner.snapshots import export_manifest
+
+    number = _version(version)
+    try:
+        path = export_manifest(_engine(get_settings()), number, out_dir)
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"wrote {path}")
+
+
+# Children before parents (foreign keys); embedding_cache is kept on purpose.
+RESET_TABLES = (
+    "snapshot_near_duplicates",
+    "snapshot_members",
+    "snapshots",
+    "frame_similarity",
+    "processed_steps",
+    "tags",
+    "ego_states",
+    "annotations",
+    "frames",
+    "samples",
+    "scenes",
+)
+
+
+@app.command("reset-demo")
+def reset_demo(
+    yes: Annotated[bool, typer.Option("--yes", help="Really delete")] = False,
+) -> None:
+    """Empty the ingested data, tags and snapshots for a fresh demo; keeps the embedding cache."""
+    engine = _engine(get_settings())
+    with engine.connect() as conn:
+        counts = {t: conn.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in RESET_TABLES}
+        cached = conn.execute(text("SELECT count(*) FROM embedding_cache")).scalar()
+    if not yes:
+        typer.echo("reset-demo would delete every row of:")
+        for table, n in counts.items():
+            typer.echo(f"  {table}: {n:,}")
+        typer.echo(f"kept: embedding_cache ({cached:,} cached embeddings)")
+        typer.echo("nothing deleted; run `scenario-miner reset-demo --yes` to delete")
+        raise typer.Exit(1)
+    with engine.begin() as conn:
+        for table in RESET_TABLES:
+            conn.execute(text(f"DELETE FROM {table}"))
+    typer.echo("deleted: " + ", ".join(f"{t} {n:,}" for t, n in counts.items()))
+    typer.echo(f"kept: embedding_cache ({cached:,} cached embeddings)")
 
 
 @app.command()

@@ -393,6 +393,12 @@ def snapshot_info(engine: Engine, version: int) -> SnapshotInfo | None:
         return _info(row) if row is not None else None
 
 
+def list_snapshots(engine: Engine) -> list[SnapshotInfo]:
+    """Every snapshot, oldest first."""
+    with Session(engine) as session:
+        return [_info(row) for row in session.scalars(select(Snapshot).order_by(Snapshot.version))]
+
+
 def latest_snapshot(engine: Engine) -> SnapshotInfo | None:
     with engine.connect() as conn:
         latest = _latest_version(conn)

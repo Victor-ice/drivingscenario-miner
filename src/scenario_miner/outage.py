@@ -36,6 +36,11 @@ class ToxiproxyOutage:
         )
         response.raise_for_status()
 
+    def is_enabled(self) -> bool:
+        response = httpx.get(f"{self.api_url}/proxies/{self.proxy}", timeout=self.timeout)
+        response.raise_for_status()
+        return bool(response.json()["enabled"])
+
     def disable(self) -> None:
         self._set_enabled(False)
 
