@@ -73,3 +73,21 @@ def test_payload_has_slack_text():
     for value in ("process-drop", "index_new_frames", "drop2", "4 attempts", "connection refused"):
         assert value in text
     assert PAYLOAD_ARGS["run_url"] in text
+
+
+SECRET_PATH = "/services/T000/B000/s3cr3tt0k3n"
+
+
+def test_post_alert_logs_host_but_not_the_secret_path(receiver, caplog):
+    url, _, status = receiver
+    secret_url = url.replace("/alert", SECRET_PATH)
+    status["code"] = 403
+    assert post_alert(secret_url, build_alert_payload(**PAYLOAD_ARGS)) is False
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    unreachable = f"http://127.0.0.1:{port}{SECRET_PATH}"
+    assert post_alert(unreachable, build_alert_payload(**PAYLOAD_ARGS), timeout=1.0) is False
+    assert caplog.text.count("alert delivery failed (http://127.0.0.1)") == 2
+    assert "s3cr3tt0k3n" not in caplog.text
+    assert "/services" not in caplog.text

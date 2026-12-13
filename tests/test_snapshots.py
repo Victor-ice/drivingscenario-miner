@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 
 import scenario_miner
-from scenario_miner import near_duplicates
+from scenario_miner import near_duplicates, snapshots
 from scenario_miner.embedder import HashEmbedder
 from scenario_miner.index import index_frames
 from scenario_miner.ingest import ingest
@@ -303,6 +303,52 @@ def test_verify_uses_stored_cutoff_not_current_constant(engine, data, repo, monk
     result = verify(engine, data, repo, 1)
     assert result.ok, result.lines
     assert "near-duplicates re-marked: 4/4 identical (cut-off -1)" in result.lines
+
+
+def test_verify_fails_when_a_stored_embedding_disagrees(engine, data, repo):
+    process(engine, data, set(SCENE_NAMES))
+    snap(engine, data, repo, "d1")
+    other = np.zeros(512)
+    other[0] = 1.0  # a unit vector unrelated to the hash embedding of any image
+    with engine.begin() as conn:
+        token = conn.execute(text("SELECT min(token) FROM frames")).scalar()
+        conn.execute(
+            text("UPDATE frames SET embedding = CAST(:v AS vector) WHERE token = :t"),
+            {"v": str(other.tolist()), "t": token},
+        )
+    result = verify(engine, data, repo, 1)
+    assert not result.ok
+    assert "embeddings checked: 7/8 within tolerance (cosine >= 0.999)" in result.lines
+    bad = [line for line in result.lines if line.startswith("embeddings outside tolerance:")]
+    assert len(bad) == 1 and token in bad[0]
+    assert result.lines[-1] == "verify v1: FAILED"
+
+
+def test_verify_fails_on_rules_version_change(engine, data, repo, monkeypatch):
+    process(engine, data, set(SCENE_NAMES))
+    snap(engine, data, repo, "d1")
+    monkeypatch.setattr(snapshots, "RULES_VERSION", "rules-v99")
+    result = verify(engine, data, repo, 1)
+    assert not result.ok
+    assert any(line.startswith("rules version changed since v1") for line in result.lines)
+    assert not any(line.startswith("tags rebuilt") for line in result.lines)
+
+
+def test_verify_fails_on_embedder_identity_change(engine, data, repo):
+    process(engine, data, set(SCENE_NAMES))
+    snap(engine, data, repo, "d1")
+
+    class Renamed(HashEmbedder):  # same vectors, different model name
+        def __init__(self):
+            super().__init__()
+            self.identity = "other-model"
+
+    result = verify(engine, data, repo, 1, embedder=Renamed())
+    assert not result.ok
+    assert f"embedder differs: snapshot {HashEmbedder().identity}, given other-model" in (
+        result.lines
+    )
+    assert not any(line.startswith("embeddings checked") for line in result.lines)
 
 
 def test_verify_bypasses_embedding_cache(engine, data, repo):
