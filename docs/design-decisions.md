@@ -374,3 +374,89 @@ New entries are added as the project grows.
 - **Say it:** "I picked the night threshold from the gap in mini's brightness
   histogram, 83.5 to 93.2, rather than a round number, and 10 of 10 judged hits
   were night."
+
+## Pipeline, snapshots and near-duplicates (week 3, decided; measurements added as they are made)
+
+### Data drops instead of one static dataset
+- **Decision:** split nuScenes mini into two drops (scenes sorted by name, 5 + 5) and
+  process them one after the other, incrementally.
+- **Why:** mini never changes, so a pipeline that reruns would only redo the same work,
+  which looks staged. Drops behave like new recordings arriving, so every step has real
+  new work, and "what did this drop add?" becomes an answerable question.
+- **Trade-off:** it is a simulation of arrival (one download, split), and the output says
+  so. The sort happens to put all three night scenes in drop 2; the split was not chosen
+  for effect.
+- **Say it:** "I simulated data arriving in drops so the pipeline is incremental: a second
+  run of the same drop does nothing."
+
+### Prefect, with its dashboard
+- **Decision:** orchestrate ingest → index → tag → near-duplicates → snapshot as a Prefect
+  flow, with a Prefect server and its web UI in Docker Compose.
+- **Why:** retries, backoff, failure hooks and run history come built in, and the
+  dashboard shows failed attempts and the recovery at a glance. Lighter than Airflow
+  (no separate scheduler or webserver to run) and named in the posting.
+- **Alternatives:** Prefect without a server (retries only visible as log lines);
+  Airflow (heavier for a one-machine project).
+- **Trade-off:** one more service to run and pin.
+
+### Fault injection with a real network failure
+- **Decision:** `--inject-outage` cuts the pipeline's database connection through a
+  toxiproxy proxy for long enough that two attempts fail and the third succeeds; a
+  `permanent` variant exhausts retries to show the alert.
+- **Why:** retries that are never seen working prove nothing. Raising an exception in our
+  own code would test our code, not the retry; a refused connection is the real thing.
+  Deliberate, labelled failure is standard practice (fault injection, chaos testing).
+- **Trade-off:** one more service; only the pipeline goes through the proxy, so the API
+  and UI are unaffected.
+- **Say it:** "I didn't just configure retries, I proved them: the demo cuts the
+  database, two attempts fail, the third succeeds, and when retries run out an alert
+  fires."
+
+### Alerts to a webhook
+- **Decision:** when a task exhausts its retries, a failure hook posts to a webhook: a
+  small local alert inbox by default, Slack when a Slack webhook URL is set.
+- **Why:** retries cover short glitches; a person has to hear about the rest. A webhook
+  works with Slack, Teams or anything else without changing code.
+- **Trade-off:** the local inbox is a stand-in for a real channel.
+
+### Snapshots as immutable manifests in Postgres (not DVC)
+- **Decision:** each drop creates a numbered snapshot: its sample list, near-duplicate
+  marks, code commit, rules version, embedding model, fingerprints of every input file
+  and a hash of its tags. Never modified after creation; exported as a JSON manifest.
+- **Why:** the dataset lives in Postgres rows, and DVC versions files, so DVC would
+  version database dumps. Manifests with content hashes are the same idea as DVC or
+  lakeFS, applied where the data actually lives. Week 4 trains on a named snapshot, so
+  every result points back to its exact data.
+- **Trade-off:** our own code instead of a known tool; it records identifiers for code and
+  model, not copies of them.
+- **Say it:** "DVC versions files; my dataset is rows in a database, so I versioned it as
+  immutable manifests with content hashes, and every model run names its snapshot."
+
+### Verify by rebuilding, not by comparing stored values
+- **Decision:** `verify <version>` checks the code and rules version and the input
+  fingerprints, rebuilds the tags from the inputs and compares hashes, re-embeds a seeded
+  sample of frames within a stated tolerance, and re-marks near-duplicates.
+- **Why:** a snapshot that cannot rebuild its own results is just a label.
+- **Trade-off:** CLIP on CPU is not promised bit-identical across machines, so embeddings
+  are checked within a cosine tolerance on a sample, and the output says so; tags must
+  match exactly.
+
+### Near-duplicates marked, with a cut-off judged by eye
+- **Decision:** replace the provisional 0.95 with a cut-off from the owner's judging of
+  pairs across similarity bands; mark frames against the last kept frame, so a long
+  still stretch collapses to one kept frame. Marked, never deleted.
+- **Why:** the threshold decides what training data looks like, so it needs evidence, not
+  a guess; keeping the rows means the cut-off can change later without re-ingesting.
+
+### Content-addressed embedding cache
+- **Decision:** cache CLIP vectors by (hash of image bytes, model identity). `index`
+  checks the cache first; the output always says how many vectors came from cache and
+  how many were computed. Resetting the demo keeps the cache.
+- **Why:** embedding 1,212 frames on a CPU takes minutes, which would make every demo run
+  slow and every rerun wasteful. Keying on content and model means a changed image or a
+  new model can never get a stale vector.
+- **Trade-off:** the first run on a new machine is still slow; `verify` bypasses the
+  cache so its embedding check stays real.
+- **Say it:** "Recomputation is the most expensive thing in the pipeline, so embeddings
+  are cached by content hash and model; a new model or a changed image can't hit a stale
+  entry."
