@@ -124,6 +124,8 @@ def _attempt[T](name: str, work: Callable[[Engine], T]) -> T:
         result = work(engine)
     except OperationalError as exc:
         label = SIMULATED if run.outage_active else ""
+        if label:  # travels with the exception to the flow's final state (and its traceback)
+            exc.add_note(SIMULATED.strip())
         run.failed_task, run.failed_attempts = name, attempt
         run.error = f"database unreachable{label}: {_first_line(exc)}"
         if attempt <= RETRIES:

@@ -250,10 +250,13 @@ def _echo_alert(webhook_url: str, flow_run_id: str) -> None:
 
 
 def _failure_reason(exc: object) -> str:
+    """Why a run failed, labelled "(simulated outage)" when the pipeline marked the final
+    failure as caused by the injected outage (a note on the exception)."""
     from sqlalchemy.exc import OperationalError
 
     if isinstance(exc, OperationalError):
-        return "database unreachable"
+        simulated = "(simulated outage)" in getattr(exc, "__notes__", [])
+        return "database unreachable" + (" (simulated outage)" if simulated else "")
     if isinstance(exc, BaseException):
         message = str(exc).strip().splitlines()
         return f"{type(exc).__name__}: {message[0]}" if message else type(exc).__name__
@@ -294,13 +297,18 @@ def _run_drop(settings: Settings, name: str, outage: OutageMode) -> bool:
     run_url = f"{settings.prefect_ui_url.rstrip('/')}/runs/flow-run/{run_id}"
     if not state.is_completed():
         reason = _failure_reason(state.result(raise_on_failure=False))
-        typer.echo(f"{name}: run failed ({reason})")
+        typer.echo(f"{name}: run failed - {reason}")
         typer.echo(f"  dashboard: {run_url}")
         _echo_alert(settings.alert_webhook_url, run_id)
         return False
     result: DropResult = state.result()
     if result.unchanged_version is not None:
         typer.echo(render_unchanged(result))
+        if outage is not OutageMode.none:  # the flow stops before any outage is set up
+            typer.echo(
+                f"  no outage injected: {name} is already covered by snapshot "
+                f"v{result.unchanged_version} (run scenario-miner reset-demo --yes to start over)"
+            )
     else:
         for line in render_drop_summary(result, run_url):
             typer.echo(line)

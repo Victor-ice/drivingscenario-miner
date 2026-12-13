@@ -430,6 +430,68 @@ def test_permanent_outage_with_unreachable_inbox_prints_a_note(flow_env, monkeyp
 
 
 @pytest.mark.pipeline
+def test_failed_run_line_is_labelled_simulated_only_for_the_injected_outage(
+    flow_env, forwarder, receiver
+):
+    injected = invoke("run-drop", "d1", "--inject-outage", "permanent")
+    assert injected.exit_code == 1
+    assert "d1: run failed - database unreachable (simulated outage)" in injected.output
+
+    forwarder.pause()  # a real outage: nothing injected, so nothing may be called simulated
+    try:
+        real = invoke("run-drop", "d1")
+    finally:
+        forwarder.resume()
+    assert real.exit_code == 1
+    failed = [line for line in real.output.splitlines() if "run failed" in line]
+    assert failed == ["d1: run failed - database unreachable"], real.output
+    assert "(simulated outage)" not in real.output
+
+
+@pytest.mark.pipeline
+def test_outage_requested_on_a_covered_drop_is_explained_not_ignored(flow_env, receiver):
+    assert invoke("run-drop", "d1").exit_code == 0
+    result = invoke("run-drop", "d1", "--inject-outage", "permanent")
+    assert result.exit_code == 0
+    assert result.output.splitlines()[-2:] == [
+        "d1: 0 new scenes, snapshot v1 unchanged",
+        "  no outage injected: d1 is already covered by snapshot v1 "
+        "(run scenario-miner reset-demo --yes to start over)",
+    ]
+    assert receiver.bodies("/alert") == []  # no outage, so no failure and no alert
+    # a run without --inject-outage gets no note
+    plain = invoke("run-drop", "d1")
+    assert "no outage injected" not in plain.output
+
+
+@pytest.mark.pipeline
+def test_demo_on_covered_drops_explains_the_skipped_outage(flow_env):
+    assert invoke("run-drop", "d1").exit_code == 0
+    assert invoke("run-drop", "d2").exit_code == 0
+    result = invoke("demo", "--inject-outage")
+    assert result.exit_code == 0
+    notes = [line for line in result.output.splitlines() if "no outage injected" in line]
+    assert notes == [
+        "  no outage injected: d2 is already covered by snapshot v2 "
+        "(run scenario-miner reset-demo --yes to start over)"
+    ]
+
+
+@pytest.mark.pipeline
+def test_webhook_url_never_appears_in_failed_run_output(flow_env, receiver, monkeypatch):
+    # a Slack-style webhook (the path is the secret), served locally so nothing leaves the box
+    secret = "xoxb-FAKE-TOKEN-1234567890abcdef"
+    webhook = f"{receiver.url}/services/T00000000/B00000000/{secret}"
+    monkeypatch.setenv("ALERT_WEBHOOK_URL", webhook)
+    result = invoke("run-drop", "d1", "--inject-outage", "permanent")
+    assert result.exit_code == 1
+    assert len(receiver.bodies(f"/services/T00000000/B00000000/{secret}")) == 1  # it was sent
+    for fragment in (secret, "/services/", "T00000000", "B00000000", webhook):
+        assert fragment not in result.output, f"{fragment!r} leaked into:\n{result.output}"
+    assert "alert sent to the configured webhook" in result.output
+
+
+@pytest.mark.pipeline
 def test_unknown_drop_fails_cleanly(flow_env):
     result = invoke("run-drop", "nope")
     assert result.exit_code == 1
