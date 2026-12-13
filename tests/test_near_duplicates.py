@@ -132,3 +132,12 @@ def test_sheet_script_refuses_to_overwrite_judging(tmp_path, monkeypatch):
     assert ns.main([str(tmp_path)]) == 1
     assert filled.read_text(encoding="utf-8") == "- #1 0.95-0.97 a b (sim 0.960): y\n"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["judging.md"]
+
+
+def test_similarity_exactly_at_cutoff_is_marked(engine):
+    # All values are powers of two, so the cosine is exactly 0.5 (== cutoff) in float32 and 64.
+    exact = [0.5, 0.5, 0.5, 0.5] + [0.0] * (EMBEDDING_DIM - 4)
+    first = [1.0] + [0.0] * (EMBEDDING_DIM - 1)
+    toks = seed(engine, "scene-a", "CAM_FRONT", [first, exact])
+    assert mark_near_duplicates(engine, {"scene-a"}, 0.5) == {toks[1]}
+    assert mark_near_duplicates(engine, {"scene-a"}, 0.5000001) == set()
