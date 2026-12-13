@@ -66,7 +66,9 @@ class DropResult:
 
 @dataclass
 class _RunState:
-    simulated: bool
+    # True only between disabling and re-enabling the injected outage, so a real failure
+    # outside that window is never labelled "(simulated outage)"
+    outage_active: bool = False
     attempts: dict[str, int] = field(default_factory=dict)
     failed_task: str | None = None
     failed_attempts: int = 0
@@ -77,7 +79,7 @@ _RUNS: dict[str, _RunState] = {}  # flow run id -> state, read by the tasks and 
 
 
 def _run_state() -> _RunState:
-    return _RUNS.setdefault(str(current_flow_run.id), _RunState(simulated=False))
+    return _RUNS.setdefault(str(current_flow_run.id), _RunState())
 
 
 # --- resources --------------------------------------------------------------------------------
@@ -117,11 +119,11 @@ def _attempt[T](name: str, work: Callable[[Engine], T]) -> T:
     run = _run_state()
     attempt = current_task_run.run_count
     run.attempts[name] = attempt
-    label = SIMULATED if run.simulated else ""
     engine = _engine(settings)
     try:
         result = work(engine)
     except OperationalError as exc:
+        label = SIMULATED if run.outage_active else ""
         run.failed_task, run.failed_attempts = name, attempt
         run.error = f"database unreachable{label}: {_first_line(exc)}"
         if attempt <= RETRIES:
@@ -138,6 +140,8 @@ def _attempt[T](name: str, work: Callable[[Engine], T]) -> T:
         raise
     finally:
         engine.dispose()
+    # recovered: a later failure (in a task or the flow) must not be blamed on this task
+    run.failed_task, run.failed_attempts, run.error = None, 0, ""
     if attempt > 1:
         logger.info("attempt %d succeeded", attempt)
     return result
@@ -247,15 +251,30 @@ def snapshot_drop(drop_name: str, cutoff: float, marked: set[str]) -> tuple[Snap
 # --- flow -------------------------------------------------------------------------------------
 
 
-def _restore(outage: Outage, restored: threading.Event, logger) -> None:
-    """Bring the database route back; a failure is logged loudly, never raised."""
-    try:
-        outage.enable()
-    except Exception as exc:  # noqa: BLE001 - must not mask the run's own outcome
-        logger.error("could not re-enable the database route: %s", exc)
-    else:
-        restored.set()
-        logger.info("database route back up (simulated outage over)")
+class _Restorer:
+    """Re-enables the injected outage exactly once, whether the short-outage timer or the
+    flow's `finally` gets there first (a lock makes the two callers race-free)."""
+
+    def __init__(self, outage: Outage, run: _RunState, logger):
+        self.outage = outage
+        self.run = run
+        self.logger = logger
+        self._lock = threading.Lock()
+        self.restored = False
+
+    def restore(self) -> None:
+        """Bring the database route back; a failure is logged loudly, never raised."""
+        with self._lock:
+            if self.restored:
+                return
+            try:
+                self.outage.enable()
+            except Exception as exc:  # noqa: BLE001 - must not mask the run's own outcome
+                self.logger.error("could not re-enable the database route: %s", exc)
+                return
+            self.restored = True
+            self.run.outage_active = False
+        self.logger.info("database route back up (simulated outage over)")
 
 
 def _alert_on_failure(flow, flow_run, state) -> None:
@@ -287,7 +306,7 @@ def process_drop(
     logger = get_run_logger()
     settings = get_settings()
     run_id = str(current_flow_run.id)
-    _RUNS[run_id] = _RunState(simulated=inject_outage != "none")
+    run = _RUNS[run_id] = _RunState()
 
     drop = get_drop(load_drops(settings.drops_file), drop_name)
     engine = _engine(settings)
@@ -305,21 +324,20 @@ def process_drop(
     retry = {"retry_delay_seconds": list(settings.retry_delays)}
     cutoff = near_duplicates.NEAR_DUP_CUTOFF
     outage: Outage = make_outage(settings) if inject_outage != "none" else NoOutage()
-    restored = threading.Event()
+    restorer = _Restorer(outage, run, logger)
     timer: threading.Timer | None = None
     try:
         ingest_new_scenes.with_options(**retry)(drop_name, list(drop.scenes), quote(tables))
         if inject_outage != "none":
             outage.disable()
+            run.outage_active = True
             if inject_outage == "short":
                 logger.warning(
                     "database route down for %g s before index_new_frames%s",
                     settings.outage_seconds,
                     SIMULATED,
                 )
-                timer = threading.Timer(
-                    settings.outage_seconds, _restore, (outage, restored, logger)
-                )
+                timer = threading.Timer(settings.outage_seconds, restorer.restore)
                 timer.daemon = True
                 timer.start()
             else:
@@ -331,10 +349,10 @@ def process_drop(
     finally:
         if timer is not None:
             timer.cancel()
-        if inject_outage != "none" and not restored.is_set():
-            _restore(outage, restored, logger)
+        if inject_outage != "none":
+            restorer.restore()  # no-op when the timer already did it
 
-    run = _RUNS.pop(run_id)
+    _RUNS.pop(run_id, None)
     return DropResult(
         drop=drop_name,
         new_scenes=diff["new_scenes"],

@@ -11,10 +11,15 @@ import logging
 import os
 import socket
 import threading
+import time
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from prefect import flow, task
+from prefect.cache_policies import NO_CACHE
+from prefect.runtime import task_run as current_task_run
 from prefect.testing.utilities import prefect_test_harness
 from sqlalchemy import exc as sa_exc
 from sqlalchemy import make_url, text
@@ -172,6 +177,41 @@ def members(engine, version: int) -> set[str]:
         )
 
 
+@contextmanager
+def connection_dropped_once(engine, table: str):
+    """The first INSERT statement into `table` kills its own database connection (a real
+    mid-write connection loss); yields a function returning how often the trigger fired."""
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SEQUENCE pipeline_test_fail_once"))
+        conn.execute(
+            text(
+                """
+                CREATE FUNCTION pipeline_test_drop_connection() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('pipeline_test_fail_once') = 1 THEN
+                        PERFORM pg_terminate_backend(pg_backend_pid());
+                    END IF;
+                    RETURN NULL;
+                END $$
+                """
+            )
+        )
+        conn.execute(
+            text(
+                f"CREATE TRIGGER drop_connection_once AFTER INSERT ON {table} "
+                "FOR EACH STATEMENT EXECUTE FUNCTION pipeline_test_drop_connection()"
+            )
+        )
+    try:
+        yield lambda: scalar(engine, "SELECT last_value FROM pipeline_test_fail_once")
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text(f"DROP TRIGGER IF EXISTS drop_connection_once ON {table}"))
+            conn.execute(text("DROP FUNCTION IF EXISTS pipeline_test_drop_connection()"))
+            conn.execute(text("DROP SEQUENCE IF EXISTS pipeline_test_fail_once"))
+
+
 def test_two_drops_create_v1_then_v2(run_env, engine, receiver):
     r1 = pipeline.process_drop("d1")
     assert r1.drop == "d1" and r1.unchanged_version is None
@@ -221,7 +261,14 @@ def test_rerun_of_covered_drop_is_noop_and_reports_unchanged(run_env, engine):
     assert scalar(engine, "SELECT count(*) FROM snapshots") == 1
 
 
-def test_short_outage_two_failures_then_success(run_env, engine, receiver, forwarder, task_logs):
+def test_short_outage_two_failures_then_success(
+    run_env, engine, receiver, forwarder, task_logs, monkeypatch
+):
+    # Wide margins for slow CI runners: attempt 2 starts ~0.2 s into the 1 s outage (0.8 s
+    # before it ends), attempt 3 ~2.2 s in (1.2 s after it ends).
+    monkeypatch.setenv("OUTAGE_SECONDS", "1.0")
+    monkeypatch.setenv("RETRY_DELAYS", "[0.2, 2.0, 0.2]")
+    get_settings.cache_clear()
     result = pipeline.process_drop("d1", inject_outage="short")
     assert result.attempts["index_new_frames"] == 3
     assert {k: v for k, v in result.attempts.items() if k != "index_new_frames"} == {
@@ -233,7 +280,7 @@ def test_short_outage_two_failures_then_success(run_env, engine, receiver, forwa
     assert "attempt 1 failed: database unreachable (simulated outage) - retrying in 0.2 s" in (
         task_logs
     )
-    assert "attempt 2 failed: database unreachable (simulated outage) - retrying in 0.4 s" in (
+    assert "attempt 2 failed: database unreachable (simulated outage) - retrying in 2 s" in (
         task_logs
     )
     assert "attempt 3 succeeded" in task_logs
@@ -284,36 +331,9 @@ def test_rerun_after_failed_run_finishes_the_drop(run_env, engine):
 def test_retried_ingest_after_mid_write_failure_has_no_duplicates(run_env, engine, task_logs):
     # The first INSERT into frames kills its own database connection: scenes and samples were
     # already written in that transaction, so attempt 1 dies mid-write for real.
-    with engine.begin() as conn:
-        conn.execute(text("CREATE SEQUENCE pipeline_test_fail_once"))
-        conn.execute(
-            text(
-                """
-                CREATE FUNCTION pipeline_test_drop_connection() RETURNS trigger
-                LANGUAGE plpgsql AS $$
-                BEGIN
-                    IF nextval('pipeline_test_fail_once') = 1 THEN
-                        PERFORM pg_terminate_backend(pg_backend_pid());
-                    END IF;
-                    RETURN NULL;
-                END $$
-                """
-            )
-        )
-        conn.execute(
-            text(
-                "CREATE TRIGGER drop_connection_mid_ingest AFTER INSERT ON frames "
-                "FOR EACH STATEMENT EXECUTE FUNCTION pipeline_test_drop_connection()"
-            )
-        )
-    try:
+    with connection_dropped_once(engine, "frames") as fired_count:
         result = pipeline.process_drop("d1")
-        fired = scalar(engine, "SELECT last_value FROM pipeline_test_fail_once")
-    finally:
-        with engine.begin() as conn:
-            conn.execute(text("DROP TRIGGER IF EXISTS drop_connection_mid_ingest ON frames"))
-            conn.execute(text("DROP FUNCTION IF EXISTS pipeline_test_drop_connection()"))
-            conn.execute(text("DROP SEQUENCE IF EXISTS pipeline_test_fail_once"))
+        fired = fired_count()
 
     # fired once on attempt 1 (killing it), then once per frame row of attempt 2's executemany
     assert fired > 1
@@ -355,3 +375,75 @@ def test_toxiproxy_outage_toggles_the_proxy(receiver):
         ("/proxies/postgres", {"enabled": False}),
         ("/proxies/postgres", {"enabled": True}),
     ]
+
+
+def test_real_failure_after_outage_is_not_labelled_simulated(run_env, engine, task_logs):
+    # A run with a short injected outage; after the route is back, tagging loses its
+    # connection for real (mid-write). That failure must not be called simulated.
+    with connection_dropped_once(engine, "processed_steps") as fired_count:
+        result = pipeline.process_drop("d1", inject_outage="short")
+        assert fired_count() > 1
+    assert result.attempts["tag_new_scenes"] == 2
+    assert "attempt 1 failed: database unreachable - retrying in 0.2 s" in task_logs
+    simulated = [m for m in task_logs if "(simulated outage)" in m and "failed" in m]
+    assert len(simulated) == result.attempts["index_new_frames"] - 1  # only the index failures
+    assert result.snapshot.version == 1
+
+
+@task(retries=1, retry_delay_seconds=0, cache_policy=NO_CACHE, persist_result=False)
+def _recovering_task() -> int:
+    def work(engine):
+        if current_task_run.run_count == 1:
+            raise RuntimeError("first attempt fails")
+        return 1
+
+    return pipeline._attempt("recovering_task", work)
+
+
+@flow(name="probe_flow", on_failure=[pipeline._alert_on_failure], persist_result=False)
+def _probe_flow(drop_name: str) -> None:
+    _recovering_task()
+    raise ValueError("a flow step after the tasks failed")
+
+
+def test_recovered_task_is_not_blamed_for_a_later_failure(run_env, receiver):
+    state = _probe_flow("d1", return_state=True)
+    assert state.is_failed()
+    alerts = receiver.bodies("/alert")
+    assert len(alerts) == 1
+    assert alerts[0]["task"] == "probe_flow"  # not the task that failed once and recovered
+    assert "ValueError" in alerts[0]["error"]
+
+
+class SlowOutage:
+    """enable() takes a while and complains when the route is already up (like a racing
+    second caller would see)."""
+
+    def __init__(self):
+        self.enabled = False
+        self.calls = 0
+
+    def disable(self):
+        self.enabled = False
+
+    def enable(self):
+        self.calls += 1
+        time.sleep(0.2)
+        if self.enabled:
+            raise RuntimeError("already enabled")
+        self.enabled = True
+
+
+def test_restore_runs_once_when_timer_and_finally_race(caplog):
+    outage = SlowOutage()
+    run = pipeline._RunState(outage_active=True)
+    restorer = pipeline._Restorer(outage, run, logging.getLogger("test.restore"))
+    callers = [threading.Thread(target=restorer.restore) for _ in range(2)]
+    with caplog.at_level(logging.INFO, logger="test.restore"):
+        for t in callers:
+            t.start()
+        for t in callers:
+            t.join()
+    assert outage.calls == 1
+    assert outage.enabled and not run.outage_active
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
