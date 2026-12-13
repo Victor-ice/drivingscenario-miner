@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from scenario_miner.can_bus import EgoState
@@ -49,6 +51,12 @@ def test_pedestrian_beside_path():
 
 def test_pedestrian_behind():
     assert RULES["pedestrian_in_path"](ctx(boxes=[ped(x=-5, y=0)])) is None
+
+
+def test_pedestrian_beside_the_car_is_not_in_path():
+    # the ego origin is the rear axle; x = 0.38 is beside the car, not ahead of its bumper
+    assert RULES["pedestrian_in_path"](ctx(boxes=[ped(x=0.38, y=2.39)])) is None
+    assert RULES["pedestrian_in_path"](ctx(boxes=[ped(x=3.5, y=0.0)])) is not None
 
 
 def test_motorcycle_rider_is_not_a_cyclist():
@@ -108,8 +116,14 @@ def test_no_map_no_map_tags():
 
 
 def test_rain_from_description():
-    assert RULES["rain"](ctx(scene_description="Night, after rain")) is not None
+    assert RULES["rain"](ctx(scene_description="Rain, wet road")) is not None
     assert RULES["rain"](ctx()) is None
+
+
+def test_after_rain_is_not_rain():
+    # judged 0/10: scene-1094 "Night, after rain" shows a wet road, not falling rain
+    assert RULES["rain"](ctx(scene_description="Night, after rain, many peds")) is None
+    assert RULES["rain"](ctx(scene_description="After rain, then rain again")) is not None
 
 
 def test_rain_needs_a_whole_word():
@@ -162,9 +176,9 @@ def test_is_motor_vehicle():
 LANE_XY = {"lane-a": (30.0, 1.75), "lane-b": (30.0, 5.25), "lane-c": (80.0, 1.75)}
 
 
-def car(x=10.0, y=0.0, parked=False, token="c", moving=True) -> Box:
+def car(x=10.0, y=0.0, parked=False, token="c", moving=True, yaw=0.0) -> Box:
     attrs = ["vehicle.parked"] if parked else (["vehicle.moving"] if moving else [])
-    return Box(token, "vehicle.car", "vehicle", attrs, x, y, x, y)
+    return Box(token, "vehicle.car", "vehicle", attrs, x, y, x, y, yaw)
 
 
 def ctx_lanes(city, *lanes: str, signal=False) -> SampleContext:
@@ -181,7 +195,7 @@ def ctx_lanes(city, *lanes: str, signal=False) -> SampleContext:
     return out
 
 
-def ctx_with_track(ys, parked=False, ego_lanes=None, city=None) -> SampleContext:
+def ctx_with_track(ys, parked=False, ego_lanes=None, city=None, yaw=0.0) -> SampleContext:
     """A car 15 m ahead of the final ego pose whose lateral offset goes through `ys`."""
     n = len(ys)
     lanes = ego_lanes or [None] * n
@@ -191,7 +205,7 @@ def ctx_with_track(ys, parked=False, ego_lanes=None, city=None) -> SampleContext
     for i, (y, lane) in enumerate(zip(ys, lanes, strict=True)):
         ex, ey = LANE_XY[lane] if lane else final
         gx, gy = final[0] + 15.0, final[1] + y
-        box = car(x=gx - ex, y=gy - ey, parked=parked, token="t")
+        box = car(x=gx - ex, y=gy - ey, parked=parked, token="t", yaw=yaw)
         box.gx, box.gy = gx, gy
         out = ctx(
             timestamp=i * 500_000, ego_x=ex, ego_y=ey, city=city, boxes=[box], past=list(past)
@@ -209,6 +223,16 @@ def ctx_at_stop_line(city, cars_between: int) -> SampleContext:
 def test_cut_in():
     d = RULES["cut_in"](ctx_with_track([3.0, 2.4, 0.6]))
     assert d is not None and d["lateral_from"] == 3.0 and d["lateral_to"] == 0.6
+
+
+def test_crossing_traffic_is_not_cut_in():
+    # judged 2/18: 16 wrong hits were crossing or oncoming cars (heading 42-156 deg off ours);
+    # the two real cut-ins were at 18 and 27 deg
+    assert RULES["cut_in"](ctx_with_track([3.0, 2.4, 0.6], yaw=math.radians(27))) is not None
+    assert RULES["cut_in"](ctx_with_track([3.0, 2.4, 0.6], yaw=math.radians(-27))) is not None
+    assert RULES["cut_in"](ctx_with_track([3.0, 2.4, 0.6], yaw=math.radians(42))) is None
+    assert RULES["cut_in"](ctx_with_track([3.0, 2.4, 0.6], yaw=math.radians(-150))) is None
+    assert RULES["cut_in"](ctx_with_track([3.0, 2.4, 0.6], yaw=None)) is None
 
 
 def test_no_cut_in_when_vehicle_stays_beside():
@@ -305,6 +329,16 @@ def test_congestion():
     assert d["vehicles"] == 3 and d["instance"] == "c0"
 
 
+def test_oncoming_or_beside_vehicles_are_not_congestion():
+    # judged 0/3: all three hits counted oncoming cars (about -155 deg) at a junction
+    oncoming = [car(x=8 + 6 * i, y=0, token=f"c{i}", yaw=math.radians(-155)) for i in range(3)]
+    assert RULES["congestion"](ctx(ego=ego(speed_mps=1.0), boxes=oncoming)) is None
+    beside = [car(x=1.0 + i, y=-3, token=f"c{i}") for i in range(3)]  # behind our front bumper
+    assert RULES["congestion"](ctx(ego=ego(speed_mps=1.0), boxes=beside)) is None
+    unknown = [car(x=8 + 6 * i, y=0, token=f"c{i}", yaw=None) for i in range(3)]
+    assert RULES["congestion"](ctx(ego=ego(speed_mps=1.0), boxes=unknown)) is None
+
+
 def test_no_congestion_when_moving_or_without_can():
     boxes = [car(x=8 + 6 * i, y=0, token=f"c{i}") for i in range(3)]
     assert RULES["congestion"](ctx(ego=ego(speed_mps=6.0), boxes=boxes)) is None
@@ -326,3 +360,11 @@ def test_night(monkeypatch):
     assert RULES["night"](ctx(front_brightness=None)) is None
     monkeypatch.setattr(thresholds, "NIGHT_BRIGHTNESS", None)
     assert RULES["night"](ctx(front_brightness=30.0)) is None
+
+
+def test_relative_yaw_wraps():
+    from scenario_miner.tags.context import relative_yaw
+
+    assert relative_yaw(None, 0.0) is None
+    assert relative_yaw(math.radians(170), math.radians(-170)) == pytest.approx(math.radians(-20))
+    assert relative_yaw(0.5, 0.5) == pytest.approx(0.0)

@@ -1,5 +1,6 @@
 """Per-sample context the tag rules read: ego state, boxes in the ego frame, map, history."""
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +26,15 @@ class Box:
     gy: float
     x: float  # position in the sample's ego frame (x forward, y left)
     y: float
+    # heading relative to the ego's (radians, -pi..pi, 0 = same direction); None if unknown
+    yaw: float | None = None
+
+
+def relative_yaw(box_yaw: float | None, ego_yaw: float) -> float | None:
+    """Box heading minus ego heading, wrapped to -pi..pi."""
+    if box_yaw is None:
+        return None
+    return math.atan2(math.sin(box_yaw - ego_yaw), math.cos(box_yaw - ego_yaw))
 
 
 def is_motor_vehicle(box: Box) -> bool:
@@ -74,6 +84,7 @@ def _boxes(annotations: list[Annotation], ego_x: float, ego_y: float, ego_yaw: f
             gy=float(a.y),
             x=float(lx),
             y=float(ly),
+            yaw=relative_yaw(a.yaw, ego_yaw),
         )
         for a, (lx, ly) in zip(anns, local, strict=True)
     ]

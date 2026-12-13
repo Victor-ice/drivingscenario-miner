@@ -1,7 +1,11 @@
 """Build contact sheets and a judging file for hand-checking the rule tags.
 
 Run inside the api container (after `scenario-miner tag`):
-    docker compose run --rm api python scripts/contact_sheets.py
+    docker compose run --rm api python scripts/contact_sheets.py [OUT_DIR]
+
+Refuses to run if OUT_DIR (default .superpowers/tag-check) already holds a judging.md, so a
+filled-in judging file and the sheets it refers to are never overwritten: move them away or
+pass a new OUT_DIR.
 
 Writes to .superpowers/tag-check/ (git-ignored: the sheets are composites of nuScenes images,
 which are CC BY-NC-SA, so they stay local). For each tag with hits: <tag>.jpg, and one shared
@@ -129,11 +133,20 @@ def grid(tiles: list[Image.Image], cols: int) -> Image.Image:
     return sheet
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    out_dir = Path(args[0]) if args else OUT_DIR
+    if (out_dir / "judging.md").exists():
+        print(
+            f"error: {out_dir / 'judging.md'} already exists (it may hold judgements); "
+            "move it away or pass another output directory",
+            file=sys.stderr,
+        )
+        return 1
     settings = get_settings()
     root = settings.nuscenes_root
     engine = create_engine(settings.database_url)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     judging = [
         "# Tag judging",
         "",
@@ -208,9 +221,9 @@ def main() -> int:
                 tiles.append(cur)
                 lines.append(f"- #{i} {scene} {smp.token}: ?")
             cols = 4 if tag in EARLIER_S else 3
-            grid(tiles, cols).save(OUT_DIR / f"{tag}.jpg", quality=85)
+            grid(tiles, cols).save(out_dir / f"{tag}.jpg", quality=85)
             judging += [*lines, ""]
-    (OUT_DIR / "judging.md").write_text("\n".join(judging), encoding="utf-8")
+    (out_dir / "judging.md").write_text("\n".join(judging), encoding="utf-8")
     for tag, n in summary.items():
         print(f"{tag}: {n} hits on sheet")
     print(f"total lines to judge: {sum(summary.values())}")

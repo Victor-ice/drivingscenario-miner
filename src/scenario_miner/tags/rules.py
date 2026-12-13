@@ -18,6 +18,11 @@ from scenario_miner.tags.context import Box, SampleContext, is_motor_vehicle
 Rule = Callable[[SampleContext], dict | None]
 
 
+def _same_direction(box: Box) -> bool:
+    """Heading known and within SAME_DIRECTION_DEG of the ego's (not crossing or oncoming)."""
+    return box.yaw is not None and abs(math.degrees(box.yaw)) <= T.SAME_DIRECTION_DEG
+
+
 def _nearest_detail(boxes: list[Box]) -> dict | None:
     if not boxes:
         return None
@@ -41,7 +46,9 @@ def pedestrian_in_path(ctx: SampleContext) -> dict | None:
     hits = [
         b
         for b in ctx.boxes
-        if b.group == "pedestrian" and 0 < b.x <= T.PED_PATH_X_MAX and abs(b.y) <= T.PED_PATH_Y_MAX
+        if b.group == "pedestrian"
+        and T.PED_PATH_X_MIN <= b.x <= T.PED_PATH_X_MAX
+        and abs(b.y) <= T.PED_PATH_Y_MAX
     ]
     return _nearest_detail(hits)
 
@@ -104,7 +111,10 @@ def hard_braking(ctx: SampleContext) -> dict | None:
 
 
 def rain(ctx: SampleContext) -> dict | None:
-    if re.search(r"\brain", ctx.scene_description, re.IGNORECASE):
+    text = ctx.scene_description
+    for phrase in T.NOT_RAIN_PHRASES:
+        text = re.sub(rf"\b{re.escape(phrase)}\b", " ", text, flags=re.IGNORECASE)
+    if re.search(r"\brain", text, re.IGNORECASE):
         return {"description": ctx.scene_description}
     return None
 
@@ -148,6 +158,8 @@ def cut_in(ctx: SampleContext) -> dict | None:
     hits = []
     for b in ctx.boxes:
         if not is_motor_vehicle(b) or not (0 < b.x <= T.CUT_IN_X_MAX) or abs(b.y) > T.CUT_IN_Y_TO:
+            continue
+        if not _same_direction(b):  # crossing or oncoming traffic passes our lane, never joins it
             continue
         earlier = [
             abs(
@@ -212,7 +224,10 @@ def congestion(ctx: SampleContext) -> dict | None:
     ahead = [
         b
         for b in ctx.boxes
-        if is_motor_vehicle(b) and 0 < b.x <= T.CUT_IN_X_MAX and abs(b.y) <= T.CONGESTION_Y_MAX
+        if is_motor_vehicle(b)
+        and T.CONGESTION_X_MIN <= b.x <= T.CUT_IN_X_MAX
+        and abs(b.y) <= T.CONGESTION_Y_MAX
+        and _same_direction(b)  # queueing traffic goes our way; oncoming cars are not a queue
     ]
     if len(ahead) < T.CONGESTION_MIN_VEHICLES:
         return None
