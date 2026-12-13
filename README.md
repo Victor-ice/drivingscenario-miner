@@ -196,7 +196,8 @@ rules miss).
 | night | front camera mean brightness below 90 | 108 | 10 / 10 |
 
 **What the judging changed.** Four rules had wrong hits with one shared cause in their
-numbers, and each was changed once. Precision was not re-judged after a fix; the counts
+numbers, and each was changed once; the tag rows' version went from `rules-v1` (judged) to
+`rules-v2` (after the fixes). Precision was not re-judged after a fix; the counts
 below are what each fix does to the judged sample.
 
 - `cut_in` (2 / 18): the 16 wrong hits were crossing or oncoming traffic driving through our

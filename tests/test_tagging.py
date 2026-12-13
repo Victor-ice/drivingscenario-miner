@@ -42,7 +42,7 @@ def test_end_to_end(engine, dataset_root):
     rows = _tags(engine)
     assert ("sample-1-1", "pedestrian_in_path") in {(r[0], r[1]) for r in rows}
     assert counts["pedestrian_in_path"] == 1
-    assert all(r[2] == "rules" and r[3] == "rules-v1" for r in rows)
+    assert all(r[2] == "rules" and r[3] == "rules-v2" for r in rows)
     with engine.connect() as conn:
         can = dict(conn.execute(text("SELECT sample_token, has_can FROM ego_states")).all())
     assert can == {"sample-1-1": True, "sample-1-2": True, "sample-2-1": False, "sample-2-2": False}
@@ -56,6 +56,23 @@ def test_rerun_is_identical(engine, dataset_root):
     first = _tags(engine)
     run_tagging(engine, dataset_root)
     assert _tags(engine) == first
+
+
+def test_rows_from_an_older_rules_version_are_replaced(engine, dataset_root):
+    _setup(engine, dataset_root)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO tags (sample_token, tag, source, version, detail) VALUES"
+                " ('sample-2-1', 'rain', 'rules', 'rules-v1', '{}'),"
+                " ('sample-1-1', 'pedestrian_in_path', 'rules', 'rules-v1', '{}')"
+            )
+        )
+    run_tagging(engine, dataset_root)
+    rows = _tags(engine)
+    assert {r[3] for r in rows} == {"rules-v2"}
+    assert ("sample-2-1", "rain") not in {(r[0], r[1]) for r in rows}
+    assert sum(r[0] == "sample-1-1" and r[1] == "pedestrian_in_path" for r in rows) == 1
 
 
 def test_ingest_after_tagging_keeps_tags(engine, dataset_root):

@@ -1,4 +1,4 @@
-# Scenario taxonomy (rules-v1)
+# Scenario taxonomy (rules-v2)
 
 Fourteen tags, each computed per sample (a 2 Hz keyframe) by a small rule in
 `src/scenario_miner/tags/rules.py`. Every number below lives in
@@ -24,7 +24,9 @@ judged hits per tag), so each precision is a rough estimate, not a measurement t
 decimals.
 
 Four tags were then changed once each (one threshold or one added condition), because their
-wrong hits shared a cause visible in the `detail` numbers. Precision was **not** re-judged
+wrong hits shared a cause visible in the `detail` numbers. `rules-v1` is the rule set the
+owner judged; `rules-v2`, the current version stamped on every tag row, is the rule set after
+these four fixes. Precision was **not** re-judged
 after a fix; each fix is described by what it does to the judged sample ("removes k of the n
 wrong hits, keeps j of the y hits").
 

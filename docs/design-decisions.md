@@ -320,6 +320,9 @@ New entries are added as the project grows.
   new value, reason and judged counts in a comment in `tags/thresholds.py`.
   Precision is not re-judged afterwards; the fix is described by what it does
   to the judged sample.
+  The tag rows' `version` went from `rules-v1` (the rules the owner judged) to
+  `rules-v2` (after the four fixes); `tag` replaces all rule rows, so the two
+  never mix.
 - **What changed:** `cut_in` 2/18 → added "other vehicle's heading within 30° of
   ours" (wrong hits were 42°–156° off, the real cut-ins 18° and 27°): removes
   16 of 16 wrong, keeps 2 of 2 correct, 18 → 2 hits on mini. `congestion` 0/3 →

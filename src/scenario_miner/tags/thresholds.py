@@ -66,4 +66,7 @@ NIGHT_BRIGHTNESS = 90.0
 # now has 0 hits on mini (a data limit, not a bug).
 NOT_RAIN_PHRASES = ("after rain",)
 # Stamped on every rule tag row so a later rule change is distinguishable.
-RULES_VERSION = "rules-v1"
+# rules-v1: the rules as first written, which the owner judged. rules-v2: after the four
+# judged fixes (pedestrian_in_path, rain, cut_in, congestion). `tag` replaces every
+# source='rules' row, so only the current version is ever stored.
+RULES_VERSION = "rules-v2"
