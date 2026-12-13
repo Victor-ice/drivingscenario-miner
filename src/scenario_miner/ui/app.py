@@ -15,14 +15,24 @@ CHANNELS = [
 ]
 
 
-@st.cache_data(show_spinner=False)
-def cached_image(token: str, _hit: dict) -> bytes | None:
-    """One fetch per frame; the leading underscore keeps the dict out of the cache key."""
-    return api_client.image_bytes(_hit)
+@st.cache_data(show_spinner=False, max_entries=500)
+def cached_image(token: str, _hit: dict) -> bytes:
+    """One fetch per frame; the leading underscore keeps the dict out of the cache key.
+
+    A missing image raises instead of returning None: Streamlit does not cache exceptions,
+    so a frame that failed once is fetched again on the next run instead of staying blank.
+    """
+    image = api_client.image_bytes(_hit)
+    if image is None:
+        raise LookupError(token)
+    return image
 
 
 def show_hit(hit: dict) -> None:
-    image = cached_image(hit["frame_token"], hit)
+    try:
+        image = cached_image(hit["frame_token"], hit)
+    except LookupError:
+        image = None
     if image:
         st.image(image)
     else:

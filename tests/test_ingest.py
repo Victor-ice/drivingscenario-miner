@@ -1,7 +1,7 @@
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from scenario_miner.db import Frame, Scene, init_db
+from scenario_miner.db import ADDED_COLUMNS, Base, Frame, Scene, init_db
 from scenario_miner.ingest import ingest
 from scenario_miner.nuscenes import load_tables
 
@@ -56,15 +56,13 @@ def test_ingest_is_idempotent(engine, dataset_root):
 
 
 def test_init_db_upgrades_week1_schema_in_place(engine, dataset_root):
-    # simulate a week 1 database: drop the new columns, keep an embedding
+    # simulate a week 1 database: drop every column added since, keep an embedding
     tables = load_tables(dataset_root, "v1.0-mini")
     ingest(engine, tables)
     with engine.begin() as c:
         c.execute(text("UPDATE frames SET embedding = array_fill(0.5, ARRAY[512])::vector"))
-        c.execute(
-            text("ALTER TABLE annotations DROP COLUMN instance_token, DROP COLUMN attributes")
-        )
-        c.execute(text("ALTER TABLE samples DROP COLUMN ego_yaw"))
+        for table, column, _ in ADDED_COLUMNS:
+            c.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
     init_db(engine)
     ingest(engine, tables)
     with engine.connect() as c:
@@ -72,3 +70,26 @@ def test_init_db_upgrades_week1_schema_in_place(engine, dataset_root):
         q = "SELECT count(*) FROM annotations WHERE instance_token IS NULL"
         assert c.execute(text(q)).scalar() == 0
         assert c.execute(text("SELECT count(*) FROM samples WHERE ego_yaw IS NULL")).scalar() == 0
+        for table in Base.metadata.sorted_tables:
+            q = "SELECT column_name FROM information_schema.columns WHERE table_name = :t"
+            have = set(c.execute(text(q), {"t": table.name}).scalars())
+            assert {col.name for col in table.columns} <= have, table.name
+
+
+# The week 1 schema (main branch). Anything a model has beyond it must be in ADDED_COLUMNS,
+# or databases created in week 1 never get that column (create_all does not alter tables).
+WEEK1_COLUMNS = {
+    "scenes": {"token", "name", "description", "location", "n_samples"},
+    "samples": {"token", "scene_token", "timestamp", "ego_x", "ego_y", "ego_z"},
+    "frames": {"token", "sample_token", "channel", "filename", "timestamp", "width", "height",
+               "embedding"},
+    "annotations": {"token", "sample_token", "category", "category_group"},
+}
+
+
+def test_added_columns_cover_every_column_since_week1():
+    added = {(t, c) for t, c, _ in ADDED_COLUMNS}
+    for name, week1 in WEEK1_COLUMNS.items():
+        model = {col.name for col in Base.metadata.tables[name].columns}
+        assert {(name, c) for c in model - week1} == {(t, c) for t, c in added if t == name}
+

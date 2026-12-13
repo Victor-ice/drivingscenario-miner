@@ -42,14 +42,22 @@ HISTORY_SECONDS = 3.0
 FIRST_IN_LINE_X_MAX = 15.0
 # ...and within this lateral distance (m).
 FIRST_IN_LINE_Y_MAX = 3.0
-# first_in_line: half width of the corridor between ego and stop line that must hold no vehicle (m).
+# first_in_line: half width of the corridor between ego and stop line that must hold no
+# vehicle (m)...
 CORRIDOR_HALF_WIDTH = 1.75
+# ...starting this far ahead of the ego origin (m, ego x). The origin is the rear axle and the
+# front bumper is ~3.4 m ahead, so this start lies inside our own car: unchanged since rules-v1.
+# On mini every stopped sample with a stop line ahead has it 1.4-4.27 m ahead, so the corridor
+# never held a vehicle centre: the check rejected 0 of 106 stopped samples.
+FIRST_IN_LINE_CORRIDOR_X_MIN = 2.0
 # congestion: ego slower than this (m/s)...
 CONGESTION_SPEED = 2.0
 # ...with at least this many vehicles ahead...
 CONGESTION_MIN_VEHICLES = 3
 # ...within this lateral distance (m)...
 CONGESTION_Y_MAX = 5.5
+# ...at most this far ahead of the ego origin (m, ego x; same range as cut_in)...
+CONGESTION_X_MAX = 30.0
 # ...and at least this far ahead of the ego origin (m, ego x): in front of our front bumper.
 # Adjusted after judging together with SAME_DIRECTION_DEG (one condition: "vehicles ahead of
 # us going our way"); before, any x > 0 counted, including cars beside us (x = 0.19, 1.04).

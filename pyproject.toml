@@ -21,6 +21,7 @@ dependencies = [
     "pydantic-settings",
     "typer",
     "streamlit",
+    "matplotlib",  # pandas' Styler.background_gradient on the Coverage page
     "httpx",
 ]
 
@@ -30,7 +31,6 @@ dev = [
     "ruff",
     "httpx",
     "jupyterlab",
-    "matplotlib",
 ]
 
 [project.scripts]

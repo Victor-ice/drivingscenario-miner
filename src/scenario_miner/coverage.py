@@ -15,7 +15,7 @@ def _total_samples(conn) -> int:
 
 
 def _tag_names(conn) -> list[str]:
-    """Every rule tag, plus any other rule tag stored in the table: a tag with 0 hits still shows."""
+    """Every rule tag, plus any other rule tag in the table, so a tag with 0 hits still shows."""
     stored = conn.execute(text("SELECT DISTINCT tag FROM tags WHERE source = 'rules'")).scalars()
     return sorted(set(RULES) | set(stored))
 

@@ -209,7 +209,9 @@ def first_in_line(ctx: SampleContext) -> dict | None:
     blockers = [
         b
         for b in ctx.boxes
-        if is_motor_vehicle(b) and 2.0 <= b.x <= line[0] and abs(b.y) <= T.CORRIDOR_HALF_WIDTH
+        if is_motor_vehicle(b)
+        and T.FIRST_IN_LINE_CORRIDOR_X_MIN <= b.x <= line[0]
+        and abs(b.y) <= T.CORRIDOR_HALF_WIDTH
     ]
     if blockers:
         return None
@@ -225,7 +227,7 @@ def congestion(ctx: SampleContext) -> dict | None:
         b
         for b in ctx.boxes
         if is_motor_vehicle(b)
-        and T.CONGESTION_X_MIN <= b.x <= T.CUT_IN_X_MAX
+        and T.CONGESTION_X_MIN <= b.x <= T.CONGESTION_X_MAX
         and abs(b.y) <= T.CONGESTION_Y_MAX
         and _same_direction(b)  # queueing traffic goes our way; oncoming cars are not a queue
     ]

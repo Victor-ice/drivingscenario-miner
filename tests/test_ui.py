@@ -49,7 +49,7 @@ COVERAGE = {
         "above_0_95": 1,
         "histogram": {
             "below": 7,
-            "bins": [{"from": round(0.8 + i * 0.01, 2), "pairs": int(i == 19) * 3} for i in range(20)],
+            "bins": [{"from": round(0.8 + i * 0.01, 2), "pairs": 3 * (i == 19)} for i in range(20)],
         },
     },
 }
@@ -107,6 +107,18 @@ def test_coverage_page_renders(monkeypatch):
     assert any("Tags with no hits: rain." in m.value for m in at.main.markdown)
     assert any("7 pairs below 0.80" in c.value for c in at.caption)
     assert any("provisional" in m.value for m in at.main.markdown)
+
+
+def test_failed_image_is_fetched_again_on_next_run(monkeypatch):
+    _patch(monkeypatch)
+    monkeypatch.setattr(api_client, "image_bytes", lambda hit: None)
+    at = AppTest.from_file(APP).run()
+    at.multiselect[0].select("cyclist").run()
+    assert not _images(at.main)
+    monkeypatch.setattr(api_client, "image_bytes", lambda hit: _png())  # the API is back
+    at.run()
+    assert not at.exception
+    assert len(_images(at.main)) == 2  # a failure is not cached
 
 
 def test_api_error_is_shown_not_raised(monkeypatch):

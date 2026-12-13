@@ -39,11 +39,14 @@ EARLIER_S = {
 }
 ALL_HITS = {"cut_in"}
 
-# One line of plain words per tag: what "correct" means for the judge.
+# One line of plain words per tag: what "correct" means for the judge. This is the wording the
+# owner judged rules-v1 against (pedestrian_in_path, cut_in and first_in_line were clarified
+# by hand in judging.md before judging, and copied back here).
 RULE_LINES = {
     "at_intersection": "y if the car is inside a junction (the crossing area itself), not on a "
     "normal road or waiting on the approach.",
-    "pedestrian_in_path": "y if a pedestrian is in the lane ahead within about 20 m.",
+    "pedestrian_in_path": "y if a pedestrian is roughly in our path ahead: within about 20 m in "
+    "front and about 2.5 m either side of the car's centre line (about one lane wide).",
     "pedestrian_on_crosswalk": "y if a pedestrian is standing on or walking across a marked "
     "crosswalk near the car.",
     "cyclist": "y if a person riding a bicycle (not a motorcycle) is within about 30 m.",
@@ -58,9 +61,12 @@ RULE_LINES = {
     "ego_lane_change": "y if our car moves from one lane into a neighbouring lane (compare "
     "with 1 s earlier).",
     "cut_in": "y if another vehicle moves into OUR lane ahead of us from the side; n if it "
-    "is crossing traffic or was always ahead of us (compare with 2 s earlier).",
-    "first_in_line": "y if the car is stopped at a stop line with no vehicle between it and "
-    "the line (first in the queue).",
+    "is crossing traffic or was always ahead of us. Compare with the picture ~2 s earlier; the "
+    "label's 'lateral A -> B m' is how far to the side the car was (up to 3 s before) and is "
+    "now, and 'x' is how far ahead it is now. Several cars may be visible: look for the one at "
+    "about that distance ahead.",
+    "first_in_line": "y if our car is stopped at (or within about 15 m of) a stop line ahead, "
+    "with no vehicle between us and the line (first in the queue).",
     "congestion": "y if the car is moving slowly in dense traffic with several vehicles "
     "ahead.",
     "night": "y if the image is a night scene (dark).",
@@ -108,8 +114,8 @@ def short_detail(tag: str, d: dict) -> str:
     return ""
 
 
-def tile(path: Path | None, lines: list[str]) -> Image.Image:
-    """A labelled CAM_FRONT image, TILE_W wide."""
+def tile(path: Path | None, lines: list[str], missing: str = "no image") -> Image.Image:
+    """A labelled CAM_FRONT image, TILE_W wide; `missing` is written when there is no image."""
     img = Image.new("RGB", (TILE_W, LABEL_H + TILE_W * 9 // 16), "white")
     draw = ImageDraw.Draw(img)
     for i, line in enumerate(lines[:3]):
@@ -120,7 +126,7 @@ def tile(path: Path | None, lines: list[str]) -> Image.Image:
             pic = pic.resize((TILE_W, round(pic.height * TILE_W / pic.width)))
             img.paste(pic, (0, LABEL_H))
     else:
-        draw.text((6, LABEL_H + 20), "no earlier image", fill="gray", font=FONT)
+        draw.text((6, LABEL_H + 20), missing, fill="gray", font=FONT)
     return img
 
 
@@ -216,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
                         tile(
                             root / front[prev.token] if prev and prev.token in front else None,
                             [head, info, f"earlier (~{EARLIER_S[tag]:g} s before)"],
+                            missing="no earlier image",
                         )
                     )
                 tiles.append(cur)
