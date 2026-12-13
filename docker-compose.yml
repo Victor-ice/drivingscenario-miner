@@ -8,6 +8,8 @@ x-app: &app
     NUSCENES_VERSION: v1.0-mini
     EMBEDDER: clip
     HF_HOME: /cache/hf
+    # hides the Hub's "unauthenticated requests" advisory (printed even for cached weights)
+    HF_HUB_VERBOSITY: error
   volumes:
     - .:/app
     - ./data:/app/data:ro

@@ -25,6 +25,7 @@ app = typer.Typer(help="Driving scenario miner", no_args_is_help=True)
 @app.callback()
 def _main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one INFO line per HTTP request
 
 
 @app.command()
@@ -161,22 +162,34 @@ class _EchoHandler(logging.Handler):
 
 
 @contextmanager
-def _live_run_output() -> Iterator[None]:
-    """Route Prefect's console output through _LiveFilter for the duration of a flow run, and
-    keep library INFO chatter (e.g. per-batch embedding progress) out of the terminal."""
-    prefect_logger, root = logging.getLogger("prefect"), logging.getLogger()
-    handler = _EchoHandler()
-    handler.addFilter(_LiveFilter())
-    saved = prefect_logger.propagate, root.level
-    prefect_logger.addHandler(handler)
-    prefect_logger.propagate = False
+def _quiet_libraries() -> Iterator[None]:
+    """Keep library INFO chatter (CLIP model loading, per-batch embedding progress) out of the
+    terminal. (The Hugging Face Hub's own warnings are set by HF_HUB_VERBOSITY in Compose: the
+    library resets its logger level when it is first imported.)"""
+    root = logging.getLogger()
+    saved = root.level
     root.setLevel(logging.WARNING)
     try:
         yield
     finally:
+        root.setLevel(saved)
+
+
+@contextmanager
+def _live_run_output() -> Iterator[None]:
+    """Route Prefect's console output through _LiveFilter for the duration of a flow run."""
+    prefect_logger = logging.getLogger("prefect")
+    handler = _EchoHandler()
+    handler.addFilter(_LiveFilter())
+    saved = prefect_logger.propagate
+    prefect_logger.addHandler(handler)
+    prefect_logger.propagate = False
+    try:
+        with _quiet_libraries():
+            yield
+    finally:
         prefect_logger.removeHandler(handler)
-        prefect_logger.propagate, _ = saved
-        root.setLevel(saved[1])
+        prefect_logger.propagate = saved
 
 
 def ensure_route_up(toxiproxy_url: str) -> str | None:
@@ -396,14 +409,15 @@ def verify(
 
     number = _version(version)
     settings = get_settings()
-    result = verify_snapshot(
-        _engine(settings),
-        settings.nuscenes_root,
-        settings.nuscenes_version,
-        number,
-        get_embedder(settings.embedder),
-        settings.repo_root,
-    )
+    with _quiet_libraries():
+        result = verify_snapshot(
+            _engine(settings),
+            settings.nuscenes_root,
+            settings.nuscenes_version,
+            number,
+            get_embedder(settings.embedder),
+            settings.repo_root,
+        )
     for line in result.lines:
         typer.echo(line)
     if not result.ok:
