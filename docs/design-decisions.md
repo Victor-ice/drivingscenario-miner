@@ -208,7 +208,7 @@ New entries are added as the project grows.
   `first_in_line` was judged 10/10 (67 hits), but its "no vehicle between us and the stop
   line" check never decided anything on mini. nuScenes stop lines are areas the car stands
   on: every stopped sample with a stop line ahead has it 1.4–4.27 m ahead of the rear axle,
-  inside the car's own length (bumper about 3.4 m), so there is no room for another car and
+  inside the car or at most about 1 m past its front bumper (about 3.4 m), so there is no room for another car and
   the check rejected 0 of 106 stopped samples. The 10/10 confirms the map + CAN part; the
   queue check is unit-tested only, because mini never has our car second in line.
 - **Say it:** "The taxonomy follows the posting's situations. First in line at a stop line

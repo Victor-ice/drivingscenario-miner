@@ -227,7 +227,7 @@ below are what each fix does to the judged sample.
 **What the judging could not test.** `first_in_line` was right on 10 of 10, but its "no
 vehicle between us and the stop line" check never decided anything on mini. Every stopped
 sample with a stop line ahead has the line 1.4 to 4.27 m ahead of the rear axle, inside the
-car's own length (nuScenes stop lines are areas the car stands on), so there is no room for
+car or at most about 1 m past its front bumper (nuScenes stop lines are areas the car stands on), so there is no room for
 another car and the check rejected 0 of 106 stopped samples. The 10 / 10 confirms "stopped
 at a stop line"; the queue check is covered by unit tests only, and mini never has our car
 stopped second in line.
