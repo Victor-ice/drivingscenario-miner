@@ -139,6 +139,40 @@ class EmbeddingCache(Base):
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
 
 
+class Snapshot(Base):
+    """An immutable, numbered dataset version: inserted once, never updated."""
+
+    __tablename__ = "snapshots"
+
+    version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    drop_name: Mapped[str] = mapped_column(String)
+    git_commit: Mapped[str] = mapped_column(String)
+    code_fingerprint: Mapped[str] = mapped_column(String)
+    rules_version: Mapped[str] = mapped_column(String)
+    embedder: Mapped[str] = mapped_column(String)
+    near_dup_cutoff: Mapped[float] = mapped_column()
+    input_fingerprints: Mapped[dict] = mapped_column(JSONB)
+    tags_hash: Mapped[str] = mapped_column(String)
+    counts: Mapped[dict] = mapped_column(JSONB)
+
+
+class SnapshotMember(Base):
+    __tablename__ = "snapshot_members"
+
+    version: Mapped[int] = mapped_column(ForeignKey("snapshots.version"), primary_key=True)
+    sample_token: Mapped[str] = mapped_column(ForeignKey("samples.token"), primary_key=True)
+
+
+class SnapshotNearDuplicate(Base):
+    """A frame marked (never removed) as a near-duplicate in a snapshot."""
+
+    __tablename__ = "snapshot_near_duplicates"
+
+    version: Mapped[int] = mapped_column(ForeignKey("snapshots.version"), primary_key=True)
+    frame_token: Mapped[str] = mapped_column(ForeignKey("frames.token"), primary_key=True)
+
+
 # Columns added after week 1: create_all never alters existing tables, so init_db adds them.
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("samples", "ego_yaw", "DOUBLE PRECISION"),

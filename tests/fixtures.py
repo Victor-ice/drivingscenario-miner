@@ -299,3 +299,17 @@ def make_can_bus(
     ]
     _write(can_dir / f"{scene_name}_vehicle_monitor.json", monitor)
     _write(can_dir / f"{scene_name}_zoe_veh_info.json", veh_info)
+
+
+FIRST_SAMPLE_US = 1_532_402_927_000_000  # the dataset's clock starts here (samples every 0.5 s)
+
+
+def add_maps_and_can(root: Path) -> Path:
+    """Give both fixture scenes a map expansion file for their location and CAN bus files."""
+    expansion = root / "maps" / "expansion"
+    expansion.mkdir(parents=True, exist_ok=True)
+    for location in LOCATIONS:
+        make_city_map(expansion / f"{location}.json")
+    make_can_bus(root, SCENE_NAMES[0], FIRST_SAMPLE_US, seconds=5.0, speed_mps=0.0, decel_at=None)
+    make_can_bus(root, SCENE_NAMES[1], FIRST_SAMPLE_US, seconds=5.0, speed_mps=8.0, decel_at=1.2)
+    return root
