@@ -23,6 +23,7 @@ dependencies = [
     "streamlit",
     "matplotlib",  # pandas' Styler.background_gradient on the Coverage page
     "httpx",
+    "prefect==3.9.8",  # exact pin; the prefect-server image uses the same version
 ]
 
 [project.optional-dependencies]
@@ -56,6 +57,9 @@ exclude = ["*.ipynb", "*.md"]
 "*.ipynb" = ["E501", "E702", "E741", "B905", "UP031"]
 
 [tool.pytest.ini_options]
-markers = ["clip: needs real CLIP weights"]
+markers = [
+    "clip: needs real CLIP weights",
+    "pipeline: runs the Prefect flow end to end (fixture data, injected outage)",
+]
 addopts = "-m 'not clip'"
 testpaths = ["tests"]

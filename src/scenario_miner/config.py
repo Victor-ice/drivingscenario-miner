@@ -11,6 +11,21 @@ class Settings(BaseSettings):
     nuscenes_version: str = "v1.0-mini"
     embedder: Literal["clip", "hash"] = "clip"
 
+    # --- pipeline (Prefect flow process_drop) ---
+    # The pipeline's own database route (through toxiproxy in Compose); None = database_url.
+    pipeline_database_url: str | None = None
+    alert_webhook_url: str = "http://alert-inbox:8600/alert"
+    prefect_ui_url: str = "http://localhost:4200"
+    retry_delays: list[float] = [5, 10, 20]  # seconds before retry 1, 2, 3
+    toxiproxy_url: str = "http://toxiproxy:8474"
+    drops_file: Path = Path("/app/drops.toml")
+    repo_root: Path = Path("/app")
+    outage_seconds: float = 12.0  # length of the injected `short` outage
+
+    @property
+    def pipeline_db_url(self) -> str:
+        return self.pipeline_database_url or self.database_url
+
 
 @lru_cache
 def get_settings() -> Settings:
