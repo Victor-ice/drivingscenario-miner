@@ -621,6 +621,23 @@ the exact data it was trained on (MLOps posting).
 - **Say it:** "I pre-registered the comparison: metric, budget, folds and the curation
   rule were in the design doc before the first fit, so the result can't have been tuned."
 
+### Ablation and a sensitivity check, but no tuning
+- **Decision (owner, before any result):** two secondary analyses. (1) A curation
+  ablation: curated with one step removed at a time (no duplicate removal, no move
+  balancing, no rare-scenario preference), each compared with full curated. (2) The main
+  comparison rerun with C = 0.1 and C = 10, checking the conclusion is the same as at
+  C = 1.0. C is never chosen by its test score.
+- **Why:** the ablation answers "which part of curation matters", the question a curation
+  team actually acts on. The sensitivity check shows the result isn't an artifact of one
+  setting, without the risk of tuning on the test scenes.
+- **Alternative rejected:** nested tuning of C inside the training scenes. Legitimate, but
+  on 400-frame subsets from 8 scenes the inner choice is noisy and harder to explain.
+- **Trade-off:** more comparisons on 10 scenes raise the chance one looks good by luck, so
+  they are labelled secondary and can't change the primary conclusion or the registered
+  model.
+- **Say it:** "I didn't tune. I fixed the setting, then showed the conclusion holds at ten
+  times smaller and larger, and ablated the curation rule to see which step carries it."
+
 ### Curated = near-duplicates dropped, moves balanced, rare scenarios preferred
 - **Decision:** curated subsets drop near-duplicates (week 3 rule, cut-off 0.99), take an
   equal share of each next move, and within a move prefer frames with rarer scenario tags.

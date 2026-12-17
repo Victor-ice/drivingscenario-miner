@@ -53,6 +53,8 @@ scenario-miner train-compare
                  balanced accuracy (mean ± sd over repeats)
   random         0.xx ± 0.0x
   curated        0.xx ± 0.0x      difference +0.0x (95% interval −0.0x … +0.0x)
+  secondary: ablation vs curated   no_dedup +0.0x (…)  no_balance −0.0x (…)  no_rare +0.0x (…)
+  secondary: C = 0.1 / 10           difference +0.0x (…) / +0.0x (…)   same conclusion: yes
   by scenario:   night  intersection  pedestrian_in_path  stopped ...
   MLflow: http://localhost:5000/#/experiments/<id>   model registered: next-move v1
 
@@ -210,6 +212,20 @@ fewer than 30 frames in total, it is merged as documented (e.g. turn_left + turn
   interval; and balanced accuracy per scenario tag on the test frames carrying it (only
   tags with at least 30 tagged test frames across folds; the tags below the floor are
   listed, not hidden).
+- **Secondary analyses (owner's decision, 2026-12-17, fixed before any result):**
+  - *Curation ablation:* three more methods, each the curated rule with one step
+    removed: `curated_no_dedup` (skip step 1), `curated_no_balance` (skip step 2;
+    weighted sampling by rare-tag weight over the whole pool), `curated_no_rare` (skip
+    step 3; uniform within a class). Same budget, seeds and folds. Each is reported as
+    mean ± sd and as a paired difference from full `curated` with a 95% bootstrap
+    interval, which shows which step matters.
+  - *Sensitivity check, not tuning:* the main comparison (random vs curated) is rerun
+    with C = 0.1 and C = 10. Reported: the difference and interval for each C, and
+    whether the interpretation is the same for C ∈ {0.1, 1, 10}. C = 1.0 stays the
+    primary result; C is never chosen by its test score.
+  - Both are labelled secondary in the output and README. With 10 scenes, more
+    comparisons raise the chance that one looks good by luck, so none of them can change
+    the primary conclusion or the registered model.
 - **Interpretation rule, written now:** if the 95% interval of the difference includes
   0, the README says "no measurable difference at this data size".
 
@@ -217,7 +233,8 @@ fewer than 30 frames in total, it is merged as documented (e.g. turn_left + turn
 
 - Experiment `curated-vs-random`. One parent run per `train-compare` invocation; one
   child run per fit (method × seed × fold = 200).
-- Child runs log parameters and metrics only; no per-fit model files.
+- Child runs log parameters (`method`, `seed`, `fold`, `C`, `n_train`) and metrics only;
+  no per-fit model files.
 - Final model: retrained on all 10 scenes at the same budget with seed 0, logged and
   registered as `next-move` with tags `snapshot_version`, `dataset_fingerprint`,
   `label_version`, `code_fingerprint`, `selection_method` and `selection_reason`. The
