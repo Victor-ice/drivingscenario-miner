@@ -7,7 +7,7 @@ changed prompt or model never overwrites an earlier run; `tags` gets `source = '
 
 import hashlib
 import json
-import os
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,7 +18,10 @@ from sqlalchemy import Engine, delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from scenario_miner.config import Settings, get_settings
 from scenario_miner.db import Frame, Tag, VlmAnswer
+
+log = logging.getLogger(__name__)
 
 VISUAL_TAGS: tuple[str, ...] = (
     "night",
@@ -72,35 +75,54 @@ class VlmModel(Protocol):
 
 
 class FakeVlm:
-    """A scripted model for tests: returns the replies in order (the last one repeats)."""
+    """A scripted model for tests: returns the replies in order (the last one repeats).
+
+    With `open_images=True` it first opens each picture like a real model, so a missing or
+    broken file raises the same `OSError`.
+    """
 
     def __init__(
         self,
         replies: Sequence[str],
         name: str = "fake-vlm",
         revision: str = "0000000000000000",
+        open_images: bool = False,
     ) -> None:
         self.replies = list(replies)
         self.name = name
         self.revision = revision
+        self.open_images = open_images
         self.calls: list[tuple[Path, str]] = []
 
     def answer(self, image_path: Path, prompt: str) -> str:
+        if self.open_images:
+            from PIL import Image
+
+            with Image.open(image_path) as image:
+                image.load()
         index = min(len(self.calls), len(self.replies) - 1)
         self.calls.append((image_path, prompt))
         return self.replies[index]
 
 
-def get_vlm() -> VlmModel:
-    """The real model. Installed only in the `vlm` service image (see the Task 8 loader)."""
+def get_vlm(settings: Settings | None = None) -> VlmModel:
+    """The real model, pinned by name and revision in the settings.
+
+    Only the `vlm` service image installs the `vlm` extra (transformers) that
+    `scenario_miner.vlm_model` needs; elsewhere this raises a clear error. Any other import
+    error propagates with its real cause.
+    """
+    settings = settings or get_settings()
     try:
-        from scenario_miner.vlm_model import load_vlm  # type: ignore[import-not-found]
-    except ImportError as exc:
+        from scenario_miner.vlm_model import load_vlm
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("scenario_miner.vlm_model", "transformers"):
+            raise
         raise RuntimeError(
-            "No real VLM is installed: run `vlm-tag` in the `vlm` Compose service "
-            "(it installs the model libraries and pins the model)."
+            f"No real VLM is installed (missing {exc.name}): run `vlm-tag` in the `vlm` "
+            "Compose service (it installs the model libraries and pins the model)."
         ) from exc
-    return load_vlm(os.environ.get("VLM_MODEL"))
+    return load_vlm(settings.vlm_model, settings.vlm_revision)
 
 
 def vlm_version(model: VlmModel) -> str:
@@ -111,7 +133,8 @@ def parse_answer(text: str) -> dict[str, bool] | None:
     """The 8 yes/no answers from a model reply, or None.
 
     Tolerates code fences and prose around the JSON object. Needs all 8 keys, each the string
-    "yes" or "no" (any case); extra keys are ignored.
+    "yes" or "no" (any case, surrounding spaces and a trailing period allowed) or a JSON
+    boolean; extra keys are ignored.
     """
     decoder = json.JSONDecoder()
     for match in re.finditer(r"\{", text):
@@ -123,12 +146,22 @@ def parse_answer(text: str) -> dict[str, bool] | None:
             continue
         out: dict[str, bool] = {}
         for tag in VISUAL_TAGS:
-            value = obj.get(tag)
-            if not isinstance(value, str) or value.strip().lower() not in ("yes", "no"):
+            value = _yes_no(obj.get(tag))
+            if value is None:
                 break
-            out[tag] = value.strip().lower() == "yes"
+            out[tag] = value
         else:
             return out
+    return None
+
+
+def _yes_no(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        word = value.strip().rstrip(".").strip().lower()
+        if word in ("yes", "no"):
+            return word == "yes"
     return None
 
 
@@ -137,6 +170,7 @@ class VlmRunResult:
     answered: int  # pictures with a parsed answer stored in this run
     skipped_existing: int  # pictures that already had an ok answer for this version
     unparseable: int  # pictures stored with ok=False (two unparseable replies)
+    unreadable: int = 0  # missing or broken picture files: nothing stored, the next run retries
 
 
 def run_vlm_tagging(
@@ -161,20 +195,28 @@ def run_vlm_tagging(
     skipped = len(pictures) - len(todo)
     if limit is not None:
         todo = todo[:limit]
-    answered = unparseable = 0
-    for token, filename in todo:
+    answered = unparseable = unreadable = 0
+    for i, (token, filename) in enumerate(todo, start=1):
         path = data_root / filename
-        raw = model.answer(path, PROMPT)
-        parsed = parse_answer(raw)
-        if parsed is None:  # one retry
+        try:
             raw = model.answer(path, PROMPT)
             parsed = parse_answer(raw)
+            if parsed is None:  # one retry
+                raw = model.answer(path, PROMPT)
+                parsed = parse_answer(raw)
+        except OSError as exc:  # missing or broken picture: skip it, keep the run going
+            log.warning("unreadable picture %s (%s): %s", token, filename, exc)
+            unreadable += 1
+            continue
         _store(engine, token, version, raw, parsed)
         if parsed is None:
             unparseable += 1
+            log.warning("unparseable answer for %s: %r", token, raw[:200])
         else:
             answered += 1
-    return VlmRunResult(answered, skipped, unparseable)
+        if i % 25 == 0 or i == len(todo):
+            log.info("vlm-tag: %d/%d pictures", i, len(todo))
+    return VlmRunResult(answered, skipped, unparseable, unreadable)
 
 
 def _store(

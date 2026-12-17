@@ -1,12 +1,17 @@
+import builtins
 import json
 import re
+import sys
+import types
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from scenario_miner import vlm
+from scenario_miner.config import Settings
 from scenario_miner.db import Frame, Sample, Scene, Tag, VlmAnswer
 from scenario_miner.vlm import (
     PROMPT,
@@ -86,10 +91,20 @@ def test_parse_rejects_bad_answers():
     missing = {tag: "no" for tag in VISUAL_TAGS[1:]}
     assert parse_answer(json.dumps(missing)) is None
     assert parse_answer(reply(night="maybe")) is None
-    assert parse_answer(reply(night=True)) is None
+    assert parse_answer(reply(night=1)) is None
+    assert parse_answer(reply(night=None)) is None
+    assert parse_answer(reply(night="yes, probably")) is None
     assert parse_answer("no json here") is None
     assert parse_answer("") is None
     assert parse_answer("[1, 2]") is None
+
+
+def test_parse_accepts_json_booleans_and_trailing_period():
+    expected = {tag: tag in ("night", "cyclist") for tag in VISUAL_TAGS}
+    booleans = json.dumps({tag: value for tag, value in expected.items()})
+    assert parse_answer(booleans) == expected
+    assert parse_answer(reply(night="Yes.", cyclist=" yes ", rain="no.")) == expected
+    assert parse_answer(reply(night=True, cyclist="yes")) == expected
 
 
 def test_version_format():
@@ -97,10 +112,44 @@ def test_version_format():
     assert vlm_version(model) == f"tiny/model@01234567+p{prompt_hash()}"
 
 
-def test_get_vlm_without_real_model_raises_clear_error(monkeypatch):
-    monkeypatch.delenv("VLM_MODEL", raising=False)
-    with pytest.raises(RuntimeError, match="VLM"):
+def _fail_import(monkeypatch, error: ImportError) -> None:
+    """Make `from scenario_miner.vlm_model import ...` raise `error`."""
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "scenario_miner.vlm_model":
+            raise error
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+
+
+@pytest.mark.parametrize("missing", ["scenario_miner.vlm_model", "transformers"])
+def test_get_vlm_without_real_model_raises_clear_error(monkeypatch, missing):
+    _fail_import(monkeypatch, ModuleNotFoundError(f"No module named {missing!r}", name=missing))
+    with pytest.raises(RuntimeError, match="No real VLM is installed"):
         get_vlm()
+
+
+def test_get_vlm_keeps_other_import_errors(monkeypatch):
+    error = ModuleNotFoundError("No module named 'bitsandbytes'", name="bitsandbytes")
+    _fail_import(monkeypatch, error)
+    with pytest.raises(ModuleNotFoundError) as caught:
+        get_vlm()
+    assert caught.value is error
+    _fail_import(monkeypatch, ImportError("cannot import name 'load_vlm'"))
+    with pytest.raises(ImportError, match="load_vlm"):
+        get_vlm()
+
+
+def test_get_vlm_passes_pinned_model_and_revision(monkeypatch):
+    calls = []
+    fake = types.ModuleType("scenario_miner.vlm_model")
+    fake.load_vlm = lambda model, revision: calls.append((model, revision)) or "model"
+    monkeypatch.setitem(sys.modules, "scenario_miner.vlm_model", fake)
+    settings = Settings(vlm_model="org/tiny-vlm", vlm_revision="abc123")
+    assert get_vlm(settings) == "model"
+    assert calls == [("org/tiny-vlm", "abc123")]
 
 
 def test_run_writes_answers_and_only_vlm_tags(engine, tmp_path: Path):
@@ -175,6 +224,24 @@ def test_failed_answer_is_retried_on_next_run(engine, tmp_path: Path):
     assert (result.answered, result.skipped_existing) == (1, 0)
     with Session(engine) as s:
         assert s.get(VlmAnswer, ("s0", vlm_version(FakeVlm([])))).ok is True
+
+
+def test_unreadable_picture_is_counted_and_the_run_continues(engine, tmp_path: Path):
+    seed(engine, 3)
+    folder = tmp_path / "samples" / "CAM_FRONT"
+    folder.mkdir(parents=True)
+    Image.new("RGB", (8, 8)).save(folder / "0.jpg")
+    # 1.jpg is missing; 2.jpg is not a picture
+    (folder / "2.jpg").write_bytes(b"not a jpeg")
+    model = FakeVlm([reply(night="yes")], open_images=True)
+    result = run_vlm_tagging(engine, model, tmp_path)
+    assert (result.answered, result.unparseable, result.unreadable) == (1, 0, 2)
+    with Session(engine) as s:
+        assert [a.sample_token for a in s.scalars(select(VlmAnswer))] == ["s0"]
+    # nothing was stored for the unreadable ones, so the next run tries them again
+    Image.new("RGB", (8, 8)).save(folder / "1.jpg")
+    again = run_vlm_tagging(engine, model, tmp_path)
+    assert (again.answered, again.skipped_existing, again.unreadable) == (1, 1, 1)
 
 
 def test_limit(engine, tmp_path: Path):

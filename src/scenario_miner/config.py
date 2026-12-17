@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     mlflow_tracking_uri: str = "http://mlflow:5000"
     mlflow_ui_url: str = "http://localhost:5000"  # links printed for the host's browser
 
+    # --- week 4: the local vision-language model (`vlm` service) ---
+    # Pinned by name and exact Hub commit, so a rerun loads the same weights.
+    vlm_model: str = "Qwen/Qwen3.5-0.8B"
+    vlm_revision: str = "2fc06364715b967f1860aea9cf38778875588b17"
+
     @property
     def pipeline_db_url(self) -> str:
         return self.pipeline_database_url or self.database_url

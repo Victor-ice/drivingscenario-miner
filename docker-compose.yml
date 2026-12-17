@@ -158,6 +158,27 @@ services:
       retries: 20
       start_period: 10s
 
+  # The local vision-language model on the GPU (week 4 VLM tags). One-off runs:
+  #   docker compose --profile vlm run --rm vlm scenario-miner vlm-tag
+  # Same Dockerfile, CUDA torch + the `vlm` extra; weights cache in model-cache (HF_HOME).
+  vlm:
+    <<: *app
+    profiles: [vlm]
+    build:
+      context: .
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cu130
+        EXTRAS: dev,vlm
+    image: scenario-miner:vlm
+    command: scenario-miner vlm-tag
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
 volumes:
   pgdata:
   model-cache:

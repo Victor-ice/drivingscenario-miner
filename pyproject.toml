@@ -36,6 +36,12 @@ dev = [
     "httpx",
     "jupyterlab",
 ]
+# The local vision-language model (GPU `vlm` service only; CUDA torch comes from the
+# Dockerfile's TORCH_INDEX build argument). Exact pins: the VLM answers are reproducible.
+vlm = [
+    "transformers==5.27.1",
+    "accelerate==1.16.0",  # device_map="cuda" loading
+]
 
 [project.scripts]
 scenario-miner = "scenario_miner.cli:app"
@@ -64,8 +70,9 @@ markers = [
     "clip: needs real CLIP weights",
     "pipeline: runs the Prefect flow end to end (fixture data, injected outage)",
     "training: runs the train-compare flow end to end (fixture data, sqlite MLflow)",
+    "vlm: loads the pinned VLM on the GPU (vlm service only)",
 ]
-addopts = "-m 'not clip'"
+addopts = "-m 'not clip and not vlm'"
 filterwarnings = [
     # raised inside mlflow's own sqlalchemy store when it opens a database (nothing of ours)
     "ignore:The ``noload`` loader strategy is deprecated:sqlalchemy.exc.SADeprecationWarning",

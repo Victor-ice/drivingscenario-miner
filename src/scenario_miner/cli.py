@@ -497,7 +497,7 @@ def vlm_tag_cmd(
 
     settings = get_settings()
     try:
-        model = get_vlm()
+        model = get_vlm(settings)
     except RuntimeError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -506,7 +506,7 @@ def vlm_tag_cmd(
     result = run_vlm_tagging(engine, model, settings.nuscenes_root, limit=limit)
     typer.echo(
         f"answered {result.answered}, skipped {result.skipped_existing} already answered, "
-        f"unparseable {result.unparseable}"
+        f"unparseable {result.unparseable}, unreadable {result.unreadable}"
     )
 
 
