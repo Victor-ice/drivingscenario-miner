@@ -488,6 +488,28 @@ def train_compare_cmd(
         typer.echo(line)
 
 
+@app.command("vlm-tag")
+def vlm_tag_cmd(
+    limit: Annotated[int | None, typer.Option(help="Process at most this many pictures")] = None,
+) -> None:
+    """Ask the VLM yes/no questions about each front-camera picture (runs in the `vlm` service)."""
+    from scenario_miner.vlm import get_vlm, prompt_hash, run_vlm_tagging, vlm_version
+
+    settings = get_settings()
+    try:
+        model = get_vlm()
+    except RuntimeError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    engine = _engine(settings)
+    typer.echo(f"vlm version: {vlm_version(model)} (prompt {prompt_hash()})")
+    result = run_vlm_tagging(engine, model, settings.nuscenes_root, limit=limit)
+    typer.echo(
+        f"answered {result.answered}, skipped {result.skipped_existing} already answered, "
+        f"unparseable {result.unparseable}"
+    )
+
+
 def _version(value: str) -> int:
     match = re.fullmatch(r"v?(\d+)", value.strip())
     if not match:

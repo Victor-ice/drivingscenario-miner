@@ -194,6 +194,18 @@ class TrainingFrame(Base):
     yaw_rate: Mapped[float | None] = mapped_column(nullable=True)
 
 
+class VlmAnswer(Base):
+    """Every VLM answer per (picture, version): different prompt or model versions coexist."""
+
+    __tablename__ = "vlm_answers"
+
+    sample_token: Mapped[str] = mapped_column(ForeignKey("samples.token"), primary_key=True)
+    version: Mapped[str] = mapped_column(String, primary_key=True)
+    raw: Mapped[str] = mapped_column(Text)
+    answers: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # tag -> bool when ok
+    ok: Mapped[bool] = mapped_column(Boolean)
+
+
 # Columns added after week 1: create_all never alters existing tables, so init_db adds them.
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("samples", "ego_yaw", "DOUBLE PRECISION"),
