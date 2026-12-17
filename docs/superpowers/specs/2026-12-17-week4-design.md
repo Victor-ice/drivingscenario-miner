@@ -240,7 +240,8 @@ merged into `turn`; the stored labels keep left/right.
 ### MLflow
 
 - Experiment `curated-vs-random`. One parent run per `train-compare` invocation; one
-  child run per fit (method × seed × fold = 200).
+  child run per fit (primary, state-only, ablation and sensitivity fits: 1,000 on the real
+  run).
 - Child runs log parameters (`method`, `seed`, `fold`, `C`, `n_train`) and metrics only;
   no per-fit model files.
 - Final model: retrained on all 10 scenes at the same budget with seed 0, logged and
