@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 app = typer.Typer(help="Driving scenario miner", no_args_is_help=True)
 
+NO_SCENES_MESSAGE = "error: no scenes ingested: run `scenario-miner demo` (or `ingest`) first"
+
 
 @app.callback()
 def _main() -> None:
@@ -95,6 +97,9 @@ def embed_training_frames_cmd(
     init_db(engine)
     with engine.connect() as conn:
         scene_names = set(conn.execute(select(Scene.name)).scalars())
+    if not scene_names:
+        typer.echo(NO_SCENES_MESSAGE, err=True)
+        raise typer.Exit(1)
     rows = load_front_frame_rows(settings.nuscenes_root, settings.nuscenes_version, scene_names)
     sync_training_frames(engine, rows)
     result = embed_training_frames(
@@ -102,6 +107,47 @@ def embed_training_frames_cmd(
     )
     typer.echo(
         f"training frames: {result.total} ({result.computed} computed, {result.cached} from cache)"
+    )
+
+
+@app.command("label-report")
+def label_report() -> None:
+    """Label training frames from the CAN bus and print class counts per scene."""
+    from sqlalchemy import func, select
+
+    from scenario_miner.db import Scene, TrainingFrame
+    from scenario_miner.labels import CLASSES, LABEL_VERSION, label_training_frames
+
+    settings = get_settings()
+    engine = make_engine(settings.database_url)
+    init_db(engine)
+    with engine.connect() as conn:
+        n_scenes = conn.execute(select(func.count()).select_from(Scene)).scalar_one()
+        n_frames = conn.execute(select(func.count()).select_from(TrainingFrame)).scalar_one()
+    if not n_scenes:
+        typer.echo(NO_SCENES_MESSAGE, err=True)
+        raise typer.Exit(1)
+    if not n_frames:
+        typer.echo(
+            "error: no training frames: run `scenario-miner embed-training-frames` first", err=True
+        )
+        raise typer.Exit(1)
+    summary = label_training_frames(engine, settings.nuscenes_root / "can_bus")
+    typer.echo(f"labels {LABEL_VERSION}")
+    width = max(len(name) for name in summary.per_scene)
+    typer.echo(f"{'scene':<{width}} " + " ".join(f"{c:>10}" for c in CLASSES) + "    dropped")
+    for scene in sorted(summary.per_scene):
+        counts = summary.per_scene[scene]
+        typer.echo(
+            f"{scene:<{width}} "
+            + " ".join(f"{counts[c]:>10}" for c in CLASSES)
+            + f" {summary.dropped[scene]:>10}"
+        )
+    totals = summary.totals
+    typer.echo(
+        f"{'total':<{width}} "
+        + " ".join(f"{totals[c]:>10}" for c in CLASSES)
+        + f" {sum(summary.dropped.values()):>10}"
     )
 
 

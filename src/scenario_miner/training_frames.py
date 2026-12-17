@@ -178,7 +178,8 @@ def embed_training_frames(
 
     Same key as `index.index_frames` (SHA-256 of the image bytes + embedder identity), so
     keyframes already embedded in week 3 are cache hits. use_cache=False recomputes
-    everything but still refreshes the cache.
+    every missing vector instead of reading the cache; it only adds cache entries that are
+    missing and never refreshes existing ones.
     """
     with Session(engine) as session:
         todo = [
