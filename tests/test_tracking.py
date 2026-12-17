@@ -134,3 +134,47 @@ def test_run_url():
         run_url("http://localhost:5000/", "1", "abc")
         == "http://localhost:5000/#/experiments/1/runs/abc"
     )
+
+
+def test_exception_ends_runs_failed(uri, tmp_path):
+    loc = str(tmp_path / "art")
+    with pytest.raises(RuntimeError, match="boom"):
+        with MlflowLogger(uri, artifact_location=loc) as logger:
+            logger.start(PARAMS, TAGS)
+            logger.log_fit(fit())
+            raise RuntimeError("boom")
+    parent, kids = children(uri, logger)
+    assert parent[0].info.status == "FAILED"
+    assert "boom" in parent[0].data.tags["failure"]
+    assert kids[0].info.status == "FINISHED"
+    logger.fail("again")  # already ended: no-op
+
+    # a finished run stays FINISHED even if the block later raises
+    with pytest.raises(RuntimeError):
+        with MlflowLogger(uri, artifact_location=loc) as ok:
+            ok.start(PARAMS, TAGS)
+            ok.finish({})
+            raise RuntimeError("late")
+    assert MlflowClient(uri).get_run(ok.parent_run_id).info.status == "FINISHED"
+
+
+def test_child_ends_failed_when_its_logging_raises(uri, tmp_path, monkeypatch):
+    logger = MlflowLogger(uri, artifact_location=str(tmp_path / "art"))
+    logger.start(PARAMS, TAGS)
+
+    def broken(*args, **kwargs):
+        raise OSError("server went away")
+
+    monkeypatch.setattr(logger.client, "log_batch", broken)
+    with pytest.raises(OSError):
+        logger.log_fit(fit())
+    monkeypatch.undo()
+    _, kids = children(uri, logger)
+    assert [k.info.status for k in kids] == ["FAILED"]
+
+
+def test_http_retries_are_bounded():
+    import os
+
+    assert int(os.environ["MLFLOW_HTTP_REQUEST_MAX_RETRIES"]) <= 2
+    assert int(os.environ["MLFLOW_HTTP_REQUEST_TIMEOUT"]) <= 10

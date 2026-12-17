@@ -23,6 +23,10 @@ from scenario_miner.experiment import FitResult
 # also warns about a missing git executable (the image has none; the commit is passed in as a tag).
 os.environ.setdefault("MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT", "true")
 os.environ.setdefault("GIT_PYTHON_REFRESH", "quiet")
+# check_reachable only guards the start. If the server dies mid-run, MLflow's default HTTP retry
+# (7 tries, exponential backoff, 120 s timeout) would hang the run for minutes; fail in seconds.
+os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "2")
+os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "10")
 
 EXPERIMENT = "curated-vs-random"  # pre-registered experiment name
 MODEL_NAME = "next-move"  # pre-registered registered-model name
@@ -67,7 +71,11 @@ def _experiment_id(client: MlflowClient, name: str, artifact_location: str | Non
 
 class MlflowLogger:
     """RunLogger that records into MLflow. start() opens the parent run; log_fit() adds a child
-    run per fit; finish() writes the summary metrics on the parent and closes it."""
+    run per fit; finish() writes the summary metrics on the parent and closes it.
+
+    Use as a context manager so an exception ends the parent run FAILED instead of leaving it
+    RUNNING; fail(reason) does the same explicitly (a child whose own logging raises ends FAILED).
+    """
 
     def __init__(
         self,
@@ -79,6 +87,26 @@ class MlflowLogger:
         self.client = MlflowClient(tracking_uri)
         self.experiment_id = _experiment_id(self.client, experiment, artifact_location)
         self.parent_run_id: str | None = None
+        self._ended = False
+
+    def __enter__(self) -> "MlflowLogger":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc is not None:
+            try:
+                self.fail(f"{exc_type.__name__}: {exc}")
+            except Exception:  # the server may be the reason we are failing; keep the real error
+                pass
+
+    def fail(self, reason: str) -> None:
+        """End the parent run FAILED with the reason as a tag. No-op before start() or after
+        the run has ended."""
+        if self.parent_run_id is None or self._ended:
+            return
+        self._ended = True
+        self.client.set_tag(self.parent_run_id, "failure", reason[:5000])
+        self.client.set_terminated(self.parent_run_id, "FAILED")
 
     def start(self, params: dict, tags: dict) -> None:
         run = self.client.create_run(self.experiment_id, tags={k: str(v) for k, v in tags.items()})
@@ -94,6 +122,17 @@ class MlflowLogger:
             self.experiment_id, tags={MLFLOW_PARENT_RUN_ID: self.parent_run_id}
         )
         run_id = child.info.run_id
+        try:
+            self._log_child(run_id, result)
+        except BaseException:
+            try:
+                self.client.set_terminated(run_id, "FAILED")
+            except Exception:
+                pass
+            raise
+        self.client.set_terminated(run_id, "FINISHED")
+
+    def _log_child(self, run_id: str, result: FitResult) -> None:
         params = {
             "method": result.method,
             "seed": result.seed,
@@ -112,7 +151,6 @@ class MlflowLogger:
         self.client.log_batch(
             run_id, params=[Param(k, str(v)) for k, v in params.items()], metrics=metrics, tags=tags
         )
-        self.client.set_terminated(run_id, "FINISHED")
 
     def finish(self, summary: dict) -> None:
         assert self.parent_run_id is not None, "start() before finish()"
@@ -122,6 +160,7 @@ class MlflowLogger:
         ]
         self.client.log_batch(self.parent_run_id, metrics=metrics)
         self.client.set_terminated(self.parent_run_id, "FINISHED")
+        self._ended = True
 
 
 def register_final_model(
