@@ -574,7 +574,15 @@ def same_conclusion(primary: ComparisonResult, sensitivity: dict[float, Comparis
 
 
 def choose_final_method(result: ComparisonResult) -> tuple[str, str]:
-    """(selection_method, selection_reason) for the registered model, from the primary result."""
+    """(selection_method, selection_reason) for the registered model, from the primary result.
+
+    Only the primary comparison may choose: C = 1.0 and the state-only baseline present (a
+    sensitivity result has neither)."""
+    if result.C != C_PRIMARY or STATE_ONLY not in result.stats:
+        raise ValueError(
+            "the final method is chosen from the primary comparison only (C = 1.0, with the "
+            f"state-only baseline); got C={result.C}, methods={sorted(result.stats)}"
+        )
     verdict = interpret(result)
     if verdict == NO_DIFFERENCE:
         return CURATED, TIE_REASON
@@ -591,13 +599,13 @@ def train_final_model(
     budget: int,
     cutoff: float,
     seed: int = 0,
-) -> Pipeline:
-    """The model to register: the method's subset of all scenes (same selection as in the
-    comparison, random at curated's size), picture + state, C = 1.0."""
+) -> tuple[Pipeline, int]:
+    """(model, n_train): the method's subset of all scenes (same selection as in the
+    comparison, random at curated's size), picture + state, C = 1.0, and its frame count."""
     if method not in (RANDOM, CURATED):
         raise ValueError(f"final method must be {RANDOM!r} or {CURATED!r}, not {method!r}")
     random, curated = paired_subsets(list(pool), budget, seed, cutoff)
     subset = curated if method == CURATED else random
     if len({f.label for f in subset}) < 2:
         raise ValueError(SKIP_ONE_CLASS)
-    return _fit(subset, state, use_picture=True, C=C_PRIMARY)
+    return _fit(subset, state, use_picture=True, C=C_PRIMARY), len(subset)

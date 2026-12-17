@@ -246,6 +246,17 @@ def test_interpret_and_final_method(primary):
     assert method == "random" and reason != TIE_REASON
 
 
+def test_choose_final_method_needs_the_primary_comparison(primary):
+    sensitivity = dataclasses.replace(primary, C=10.0)
+    with pytest.raises(ValueError, match="primary"):
+        choose_final_method(sensitivity)
+    no_baseline = dataclasses.replace(
+        primary, stats={k: v for k, v in primary.stats.items() if k != "state_only"}
+    )
+    with pytest.raises(ValueError, match="primary"):
+        choose_final_method(no_baseline)
+
+
 def test_per_tag_floor_lists_small_tags(primary):
     assert primary.below_floor == ["rare"]  # 29 tagged frames
     for method in ("random", "curated", "state_only"):
@@ -315,12 +326,13 @@ def test_ablation_and_sensitivity_deterministic_and_labelled(pool, primary):
 
 def test_train_final_model_on_all_scenes(pool):
     frames, state = pool
-    model = train_final_model(frames, state, "curated", budget=40, cutoff=CUTOFF, seed=0)
-    again = train_final_model(frames, state, "curated", budget=40, cutoff=CUTOFF, seed=0)
+    model, n_train = train_final_model(frames, state, "curated", budget=40, cutoff=CUTOFF, seed=0)
+    again, n_again = train_final_model(frames, state, "curated", budget=40, cutoff=CUTOFF, seed=0)
     x = np.array([[*f.vector, *state[f.token]] for f in frames[:20]])
     np.testing.assert_array_equal(model.predict_proba(x), again.predict_proba(x))
     assert set(model.classes_) == set(CLASSES)
     assert model.named_steps["model"].C == 1.0
+    assert n_train == n_again and 0 < n_train <= 40
     with pytest.raises(ValueError):
         train_final_model(frames, state, "state_only", budget=40, cutoff=CUTOFF)
 
