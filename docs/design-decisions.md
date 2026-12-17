@@ -380,9 +380,10 @@ New entries are added as the project grows.
 ## Pipeline, snapshots and near-duplicates (week 3, with the numbers measured on nuScenes mini)
 
 Measured on the owner's laptop (8 CPUs, no GPU) on 2026-12-17, with `reset-demo --yes`
-followed by `demo --inject-outage`: 72 s wall clock for the whole demo including container
-start (54 s on a later run that followed the permanent-outage alert run, which had already
-ingested drop 1), with every embedding from the cache.
+followed by `demo --inject-outage`: 69 s wall clock for the whole demo including container
+start, with every embedding from the cache, in the run recorded in the README (after the
+final-review fixes). Earlier runs took 72 s, and 54 s after the permanent-outage alert run,
+which had already ingested drop 1.
 
 ### Data drops instead of one static dataset
 - **Decision:** split nuScenes mini into two drops (scenes sorted by name, 5 + 5) and
@@ -390,9 +391,10 @@ ingested drop 1), with every embedding from the cache.
 - **Why:** mini never changes, so a pipeline that reruns would only redo the same work,
   which looks staged. Drops behave like new recordings arriving, so every step has real
   new work, and "what did this drop add?" becomes an answerable question.
-- **Trade-off:** it is a simulation of arrival (one download, split), and the output says
-  so. The sort happens to put all three night scenes in drop 2; the split was not chosen
-  for effect.
+- **Trade-off:** it is a simulation of arrival (one download, split), and the demo's first
+  line says so: "drops: simulated arrival of recordings (nuScenes v1.0-mini split into 2
+  drops by scene name)". The sort happens to put all three night scenes in drop 2; the split
+  was not chosen for effect.
 - **Measured:** drop 1 = 5 scenes, 202 samples, 1,212 frames, 368 tag rows; drop 2 = the
   other 5 scenes, 202 samples, 1,212 frames, 337 tag rows. Together 705, the same as week 2's
   one-shot `tag` run, and `verify` confirms 705/705. Rerunning a covered drop prints "0 new
@@ -414,9 +416,9 @@ ingested drop 1), with every embedding from the cache.
   same tag for the server image). Prefect's own log lines are noisy, so the CLI prints its
   own short summary; the dashboard keeps every line.
 - **Measured:** five tasks per drop, each with 3 retries and 5 / 10 / 20 s backoff. In the
-  recorded demo, drop 1's flow ran 25 s and drop 2's ran 40 s, including the outage, by
-  Prefect's run time; a second run took 17 s and 30 s. Drop 2's `index_new_frames` task
-  shows a run count of 3 and the other four tasks show 1.
+  README's recorded demo, drop 1's flow ran 22 s and drop 2's ran 40 s, including the
+  outage, by Prefect's run time; earlier runs took 25 s and 40 s, and 17 s and 30 s.
+  Drop 2's `index_new_frames` task shows a run count of 3 and the other four tasks show 1.
 - **Say it:** "Each drop is a Prefect flow of five tasks with three retries and 5, 10, 20
   second backoff. Drop 2 ran in 40 seconds through an injected outage, and the dashboard
   shows the index task's three attempts."
@@ -431,16 +433,17 @@ ingested drop 1), with every embedding from the cache.
 - **Trade-off:** one more service; only the pipeline goes through the proxy, so the API
   and UI are unaffected. CI has no toxiproxy, so its tests pause a small in-process TCP
   forwarder instead (also real refused connections).
-- **Measured:** drop 2 in the recorded demo, from Prefect's log timestamps, with t = 0 at
-  the first failure:
+- **Measured:** drop 2 in the README's recorded demo, from Prefect's log timestamps, with
+  t = 0 at the first failure:
   - attempt 1 failed at t = 0 s;
   - attempt 2 failed at t = 5.0 s;
   - the proxy came back at t = 12.0 s;
-  - attempt 3 started at about t = 15 s and succeeded at t = 30.1 s, after loading 1,212
+  - attempt 3 started at about t = 15 s and succeeded at t = 22.2 s, after loading 1,212
     vectors from the cache.
 
-  The error is psycopg's "Connection refused" on the proxy port. Three recorded demo runs
-  (2026-12-13 and twice on 2026-12-17) show the same pattern: two failures, then success.
+  The error is psycopg's "Connection refused" on the proxy port. Four recorded demo runs
+  (2026-12-13 and three times on 2026-12-17) show the same pattern: two failures, then
+  success.
 - **Say it:** "I didn't just configure retries, I proved them: the demo cuts the database
   for 12 seconds, attempts at 0 and 5 seconds fail, the third succeeds after it comes back,
   and when retries run out an alert fires."
@@ -456,17 +459,18 @@ ingested drop 1), with every embedding from the cache.
   the webhook URL itself is never printed.
 - **Measured:** `run-drop drop1 --inject-outage permanent` made 4 attempts with 5, 10 and
   20 s waits. On the timed run the flow failed after 41.4 s of Prefect run time (48.4 s wall
-clock), and exactly one alert reached
-  the inbox; the CLI read it back and printed it. Tests assert one alert per failed run, and
-  that a failed delivery is logged without hiding the flow's own failure.
+  clock), and exactly one alert reached the inbox; the CLI read it back and printed it.
+  Tests assert one alert per failed run, and that a failed delivery is logged without hiding
+  the flow's own failure.
 - **Say it:** "Retries cover glitches and alerts cover the rest: with the database down for
   good, four attempts failed over 41 seconds and exactly one alert landed in the inbox, or
   in Slack with one environment variable."
 
 ### Snapshots as immutable manifests in Postgres (not DVC)
-- **Decision:** each drop creates a numbered snapshot: its sample list, near-duplicate
-  marks and cut-off, code fingerprint and git commit, rules version, embedding model,
-  fingerprints of every input file and a hash of its tags. Never modified after creation;
+- **Decision:** each drop creates a numbered snapshot: its sample list, near-duplicate marks
+  and cut-off, code fingerprint and git commit, rules version, embedding model, SHA-256
+  fingerprints of its input files (metadata JSON, maps, CAN files, front-camera images, and
+  the images of all six cameras) and a hash of its tags. Never modified after creation;
   exported as a JSON manifest.
 - **Why:** the dataset lives in Postgres rows, and DVC versions files, so DVC would
   version database dumps. Manifests with content hashes are the same idea as DVC or
@@ -484,23 +488,31 @@ clock), and exactly one alert reached
 
 ### Verify by rebuilding, not by comparing stored values
 - **Decision:** `verify <version>` checks the code fingerprint, rules version, embedding
-  model and input fingerprints. It then rebuilds the tags from the inputs and compares
-  hashes, re-embeds a seeded sample of frames within a stated tolerance, and re-marks
-  near-duplicates with the snapshot's stored cut-off.
+  model and input fingerprints. It then rebuilds the tags from the ingested database rows
+  plus the map, CAN and image files and compares hashes, re-embeds a seeded sample of frames
+  within a stated tolerance, and re-marks near-duplicates with the snapshot's stored
+  cut-off.
 - **Why:** a snapshot that cannot rebuild its own results is just a label.
 - **Code identity:** verify keys on a fingerprint of the source files that shape results,
   not on the git commit. A README commit changes the commit, so it is only reported; a
   changed tag rule changes the fingerprint, and verify refuses to claim a rebuild.
 - **Trade-off:** CLIP on CPU is not promised bit-identical across machines, so embeddings
   are checked within a cosine tolerance (≥ 0.999) on 20 seeded frames, bypassing the cache,
-  and the output says so; tags must match exactly.
+  and the output says so; tags must match exactly. Verify does not re-ingest: ego poses and
+  3D boxes come from the ingested rows. The metadata fingerprint detects a changed nuScenes
+  JSON file, but nothing re-derives the rows from it, so rows that were wrong when the
+  snapshot was taken would also be wrong in the rebuild. Every camera's images are
+  fingerprinted, because the embeddings and the near-duplicate marks read all six; hashing
+  them costs about 10 s per snapshot and per verify.
 - **Measured:** `verify 2` gave tags rebuilt 705/705 identical, embeddings 20/20 within
-  tolerance, and near-duplicates re-marked 163/163 identical at cut-off 0.99, in 19 s. The
-  0.95 snapshots from 2026-12-13 also passed: 705/705, 20/20, 774/774. Tests make verify
-  fail when the code, rules, embedder, inputs or tags change.
-- **Say it:** "verify v2 rebuilds all 705 tag rows from the raw files and gets an identical
-  hash, re-embeds 20 frames without the cache, and refuses to claim anything if
-  result-affecting code changed."
+  tolerance, and near-duplicates re-marked 163/163 identical at cut-off 0.99, in 29 s wall
+  clock (19 s before the all-camera image fingerprint was added). The 0.95 snapshots from
+  2026-12-13 also passed: 705/705, 20/20, 774/774. Tests make verify fail when the code,
+  rules, embedder, inputs (a rear-camera image included) or tags change, and the CI
+  pipeline step verifies both snapshots the Prefect flow made.
+- **Say it:** "verify v2 rebuilds all 705 tag rows from the ingested rows plus the raw map,
+  CAN and image files and gets an identical hash, re-embeds 20 frames without the cache, and
+  refuses to claim anything if result-affecting code changed."
 
 ### Near-duplicates marked, with a cut-off judged by eye
 - **Decision:** mark a frame when its CLIP cosine to the last kept frame of the same camera
@@ -545,8 +557,8 @@ clock), and exactly one alert reached
   cache so its embedding check stays real. Every image is still read once per run to
   hash it.
 - **Measured:** filling the cache for all 2,424 frames took 3 min 0 s of CLIP on the CPU.
-  From the cache, drop 1's index task (1,212 frames, images read and hashed) took 18 s, and
-  the whole demo took 54–72 s. Every demo run printed "1,212 from cache, 0 computed" for
+  From the cache, drop 1's index task (1,212 frames, images read and hashed) took 10–18 s,
+  and the whole demo took 54–72 s. Every demo run printed "1,212 from cache, 0 computed" for
   both drops.
 - **Say it:** "Recomputation is the most expensive thing in the pipeline: 3 minutes of CPU
   for 2,424 frames. Embeddings are cached by content hash and model, so the demo runs in

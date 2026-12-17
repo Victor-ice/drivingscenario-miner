@@ -34,18 +34,18 @@ Run it after the [Quick start](#quick-start)'s clone and download steps; Compose
 database, the Prefect server, toxiproxy and the alert inbox itself. If the database already
 holds data, run `scenario-miner reset-demo --yes` first (it keeps the embedding cache).
 
-Real output on nuScenes mini (8-CPU laptop, no GPU; 72 s wall clock including container
-start; 54 s on a later run that followed the alert demo below; Docker Compose's own
-container-status lines are left out):
+Real output on nuScenes mini (8-CPU laptop, no GPU, warm embedding cache; 69 s wall clock
+including container start; Docker Compose's own container-status lines are left out):
 
 ```
+drops: simulated arrival of recordings (nuScenes v1.0-mini split into 2 drops by scene name)
 running drop1 ...
 drop1: 5 new scenes, 1,212 frames
   embeddings: 1,212 (1,212 from cache, 0 computed)
   new tags: pedestrian_on_crosswalk +102, first_in_line +64, stopped +64, cyclist +49, at_intersection +46, pedestrian_in_path +24, turning_left +13, hard_braking +3, cut_in +2, ego_lane_change +1
   near-duplicates marked: 148
   snapshot v1 saved (code 213165d, rules-v2, ViT-B-32/laion2b_s34b_b79k)
-  dashboard: http://localhost:4200/runs/flow-run/ccd6f083-05e9-4efb-81a2-94931f0e86a4
+  dashboard: http://localhost:4200/runs/flow-run/253da253-32ec-4308-9118-248244f6087d
 running drop2 ...
   database route down for 12 s before index_new_frames (simulated outage)
   attempt 1 failed: database unreachable (simulated outage) - retrying in 5 s
@@ -57,15 +57,17 @@ drop2: 5 new scenes, 1,212 frames
   new tags: night +108, at_intersection +82, stopped +42, pedestrian_on_crosswalk +38, pedestrian_in_path +28, turning_left +20, turning_right +16, first_in_line +3
   near-duplicates marked: 15
   snapshot v2 saved (code 213165d, rules-v2, ViT-B-32/laion2b_s34b_b79k)
-  dashboard: http://localhost:4200/runs/flow-run/731d65a4-c091-429e-8cf6-1f0c69e58d5c
+  dashboard: http://localhost:4200/runs/flow-run/1e483182-ce1d-4d75-9044-02b6c727f0f7
 running drop1 ...
 drop1: 0 new scenes, snapshot v2 unchanged
 ```
 
 What you are seeing:
 
-- **Two data drops**, 5 scenes each. Each run only ingests, embeds and tags its own new
-  scenes; running drop 1 again at the end finds nothing to do.
+- **Two data drops**, 5 scenes each. They are a simulation, and the first line says so:
+  nuScenes mini is one download, split by scene name (see
+  [Notes on the demo](#notes-on-the-demo)). Each run only ingests, embeds and tags its own
+  new scenes; running drop 1 again at the end finds nothing to do.
 - **A real outage, and retries that work.** The pipeline reaches the database through a
   toxiproxy proxy; `--inject-outage` switches it off for 12 s, so connections are really
   refused. Attempts 1 and 2 fail, backoff waits 5 s and 10 s, attempt 3 succeeds. The
@@ -77,7 +79,8 @@ What you are seeing:
   database. Drop 2 has only 15 because its one long stop is at night, where frames are
   noisier (see [Near-duplicates](#near-duplicates)).
 - **Snapshots v1 and v2** each record the code fingerprint (`code 213165d`), rules version
-  and embedding model; `verify` (below) rebuilds v2's tags from the raw inputs.
+  and embedding model; `verify` (below) rebuilds v2's tags and checks them against the
+  snapshot.
 
 ![Prefect dashboard: the drop 2 run, with two failed index attempts and then success](docs/img/prefect-dashboard.png)
 
@@ -92,11 +95,11 @@ docker compose run --rm pipeline scenario-miner verify 2
 
 ```
 verifying snapshot v2 (drop drop2)
-git commit: 0e223e2dea60 (same as snapshot)
+git commit: 70e1e39c3d08 (same as snapshot)
 code fingerprint: 213165dc36c1 matches
 rules version: rules-v2 matches
 embedder: ViT-B-32/laion2b_s34b_b79k matches
-inputs unchanged: metadata, maps, can_bus, cam_front
+inputs unchanged: metadata, maps, can_bus, cam_front, images
 tags rebuilt: 705/705 identical
 embeddings checked: 20/20 within tolerance (cosine >= 0.999)
 near-duplicates re-marked: 163/163 identical (cut-off 0.99)
@@ -108,23 +111,27 @@ verify v2: OK
 - the **code fingerprint**: SHA-256 over the source files that shape results (ingest, map
   and CAN readers, geometry, tag rules, near-duplicate marking, embedder);
 - the rules version and the embedding model;
-- SHA-256 fingerprints of the input files: metadata, maps, CAN files and front-camera images.
+- SHA-256 fingerprints of the input files: metadata JSON, maps, CAN files, front-camera images
+  (`cam_front`, read for night brightness) and the images of all six cameras (`images`, read
+  for the embeddings and so the near-duplicate marks).
 
 The **git commit** is only reported: a README commit changes the commit but not the results,
 so it must not break `verify`. A changed tag rule changes the fingerprint, and `verify`
 refuses with "code changed since v2 — cannot claim a rebuild". Then it rebuilds every tag in
-memory from the raw inputs and compares hashes. It re-embeds 20 seeded frames with CLIP,
-bypassing the cache. Bit-identical results are not promised for CLIP on CPU across machines,
-so the tolerance is printed. Last, it re-marks near-duplicates with the snapshot's own
-stored cut-off.
+memory and compares hashes. The rebuild reads the ingested database rows (ego poses and 3D
+boxes) plus the raw map, CAN and image files. It does not re-ingest the nuScenes JSON: the
+metadata fingerprint detects a changed JSON file, but nothing re-derives the rows from it.
+It re-embeds 20 seeded frames with CLIP, bypassing the cache. Bit-identical results are not
+promised for CLIP on CPU across machines, so the tolerance is printed. Last, it re-marks
+near-duplicates with the snapshot's own stored cut-off.
 
 ### Snapshots
 
 ```
 $ docker compose run --rm pipeline scenario-miner snapshots
 version  drop   created (UTC)        scenes  frames  near-duplicates  code     git
-v1       drop1  2026-12-17 01:30:20  5       1,212   148              213165d  0e223e2
-v2       drop2  2026-12-17 01:30:58  10      2,424   163              213165d  0e223e2
+v1       drop1  2026-12-17 02:07:20  5       1,212   148              213165d  70e1e39
+v2       drop2  2026-12-17 02:07:53  10      2,424   163              213165d  70e1e39
 ```
 
 Snapshot N holds every sample processed so far (drop 1 up to drop N), in Postgres tables that
@@ -135,15 +142,16 @@ images. An excerpt:
 ```
 {
   "version": 2,
-  "created_at": "2026-12-17T01:30:58.594086+00:00",
+  "created_at": "2026-12-17T02:07:53.958244+00:00",
   "drop_name": "drop2",
-  "git_commit": "0e223e2dea609d3040a51af20a495235f599abf0",
+  "git_commit": "70e1e39c3d08278acf42c38f70114a2886396344",
   "code_fingerprint": "213165dc36c17324c3168d0fd7bd0f62396ccf32194c69578030c4f7251097d5",
   "rules_version": "rules-v2",
   "embedder": "ViT-B-32/laion2b_s34b_b79k",
   "near_dup_cutoff": 0.99,
   "input_fingerprints": {
     "maps": "618368873098a35aa3b2631bf47ab31b26ad09fbf0d001fa09f5cdaede2b242b",
+    "images": "c8d4a7fe62d85521e0176eca3000a3db53b8a07b45d7e197d75c9490fb90e878",
     "can_bus": "ac7eb7608c5281605ae59406626fcc5ca38545b87c2b52bb2135c8824bcfb214",
     "metadata": "e12a76407d0b3747e0010523f3eb45f7c374a1d8c632d0102a572ac1e4adb616",
     "cam_front": "35490607c0abd0c365541883ad82b1cd8ad2a06a6e4e08cbfa2707d77f864680"
@@ -168,6 +176,8 @@ docker compose run --rm pipeline scenario-miner reset-demo --yes
 docker compose run --rm pipeline scenario-miner run-drop drop1 --inject-outage permanent
 docker compose run --rm pipeline scenario-miner demo --inject-outage
 ```
+
+Recorded in an earlier run on 2026-12-17 (`run-drop` output has not changed since):
 
 ```
 running drop1 ...
@@ -199,10 +209,10 @@ output as above.
   SHA-256 of the image bytes plus the model name. The `embeddings:` line always says how
   many vectors came from the cache and how many were computed. `reset-demo` empties the
   dataset but keeps the cache.
-- **Drops are a simulated arrival of recordings.** nuScenes mini is one download; `drops.toml`
-  splits its 10 scenes, sorted by name, into two drops of 5. The sort happens to put all
-  three night scenes in drop 2 (hence `night +108` there); the split was not chosen for
-  effect.
+- **Drops are a simulated arrival of recordings**, and the demo's first line says so.
+  nuScenes mini is one download; `drops.toml` splits its 10 scenes, sorted by name, into two
+  drops of 5. The sort happens to put all three night scenes in drop 2 (hence `night +108`
+  there); the split was not chosen for effect.
 - **Why the last line says v2.** Running drop 1 twice in a row prints "0 new scenes,
   snapshot v1 unchanged"; the CLI tests pin that line, but it is not part of the recorded
   run. In the demo, drop 1 is rerun after drop 2, and the latest snapshot that covers it is
@@ -520,8 +530,9 @@ they need neither the real data nor CLIP weights. CI
 to end on the synthetic data: two drops, a rerun that does nothing, an outage through a small
 in-process TCP forwarder (real refused connections, no toxiproxy needed) with two failed
 attempts and a recovery, and a run that exhausts its retries and sends exactly one alert to a
-local test receiver. `verify` is tested on the same synthetic data, including refusals when
-code, rules, inputs or tags change.
+local test receiver. The same step verifies both snapshots the flow made. `verify` is also
+tested on its own, including refusals when code, rules, inputs (a non-front camera image
+included) or tags change.
 
 ## Roadmap
 
