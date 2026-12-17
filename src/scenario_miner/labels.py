@@ -7,7 +7,8 @@ vehicle_monitor messages in [t, t + 1.5 s]. Rules, first match wins:
   3. slow_down  - speed at t minus speed at t + 1.5 s is at least SLOW_DOWN_DROP_MPS
   4. keep_going
 A frame is left unlabelled (never labelled from partial data) when there is no message within
-MAX_GAP_US of t or of t + 1.5 s, or two consecutive messages in the window are further apart.
+MAX_GAP_US of t or of t + 1.5 s, or two consecutive messages in the window are more than
+MAX_MESSAGE_GAP_US apart.
 The thresholds are pre-registered and shared with the rule tags.
 """
 
@@ -28,7 +29,14 @@ LABEL_VERSION = "next-move-v1"
 CLASSES = ("keep_going", "slow_down", "stop", "turn_left", "turn_right")
 WINDOW_S = 1.5
 SLOW_DOWN_DROP_MPS = 1.0
+# Nearest-message check at t and t + 1.5 s: vehicle_monitor is a 2 Hz stream, so the nearest
+# message is never further than half a period unless data is missing.
 MAX_GAP_US = 500_000
+# Hole check between consecutive messages inside the window. 1.5x the 0.5 s period: a gap means
+# a MISSING message, not timestamp jitter. Measured on mini: ~17.9k of ~38k gaps were
+# 500,000-510,000 us (jitter), only ~250 were real holes (> 0.9 s). A strict 500,000 dropped
+# about 85% of frames. Decided at the data check, before any training.
+MAX_MESSAGE_GAP_US = 750_000
 # Filled only by the ruling on classes too small to learn from (none so far).
 MERGED_CLASSES: dict[str, str] = {}
 
@@ -82,7 +90,7 @@ def next_move(series: CanSeries, t_us: int) -> str | None:
     if hi - lo < 1:
         return None
     times = series.times[lo:hi]
-    if any(b - a > MAX_GAP_US for a, b in zip(times, times[1:], strict=False)):
+    if any(b - a > MAX_MESSAGE_GAP_US for a, b in zip(times, times[1:], strict=False)):
         return None
     if series.speed[end] < STOPPED_SPEED:
         return "stop"

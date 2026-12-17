@@ -91,6 +91,16 @@ def test_gap_in_window_gives_none():
     assert next_move(s, T) is None
 
 
+def test_jitter_gap_does_not_drop_the_window():
+    s = series([(0, 8, 0), (0.505, 8, 0), (1.01, 8, 0), (1.515, 8, 0)])
+    assert next_move(s, T) == "keep_going"
+
+
+def test_gap_of_0_74_s_is_kept():
+    s = series([(0, 8, 0), (0.74, 8, 0), (1.48, 8, 0)])
+    assert next_move(s, T) == "keep_going"
+
+
 def test_no_message_near_t_gives_none():
     s = series([(0.6, 8, 0), (1.1, 8, 0), (1.6, 8, 0)])
     assert next_move(s, T) is None
