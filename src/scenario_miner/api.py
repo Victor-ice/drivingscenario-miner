@@ -81,19 +81,23 @@ def create_app(
         limit: Annotated[int, Query(ge=1, le=50)] = 10,
         channel: Channel | None = None,
         tags: Annotated[list[str], Query()] = [],  # noqa: B006 - FastAPI copies the default
+        hide_near_duplicates: bool = False,
     ) -> list[SearchHit]:
         q = q.strip()
         if not q:
             raise HTTPException(status_code=422, detail="q must not be blank")
-        return search_frames(get_engine(), get_emb().embed_text(q), limit, channel, tags)
+        return search_frames(
+            get_engine(), get_emb().embed_text(q), limit, channel, tags, hide_near_duplicates
+        )
 
     @app.get("/scenarios")
     def scenarios(
         tags: Annotated[list[str], Query(min_length=1)],
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         channel: Channel | None = None,
+        hide_near_duplicates: bool = False,
     ) -> list[SearchHit]:
-        return browse_frames(get_engine(), tags, limit, channel)
+        return browse_frames(get_engine(), tags, limit, channel, hide_near_duplicates)
 
     @app.get("/tags")
     def tags_endpoint() -> list[dict]:

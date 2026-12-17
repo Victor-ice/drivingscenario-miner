@@ -27,19 +27,25 @@ def _get(path: str, params: dict | None = None) -> httpx.Response:
     return resp
 
 
-def _params(channel: str | None, tags: list[str], limit: int) -> dict:
+def _params(channel: str | None, tags: list[str], limit: int, hide: bool = False) -> dict:
     params: dict = {"limit": limit, "tags": list(tags)}
+    if hide:
+        params["hide_near_duplicates"] = "true"
     if channel:
         params["channel"] = channel
     return params
 
 
-def search(q: str, channel: str | None, tags: list[str], limit: int) -> list[dict]:
-    return _get("/search", {"q": q, **_params(channel, tags, limit)}).json()
+def search(
+    q: str, channel: str | None, tags: list[str], limit: int, hide_near_duplicates: bool = False
+) -> list[dict]:
+    return _get("/search", {"q": q, **_params(channel, tags, limit, hide_near_duplicates)}).json()
 
 
-def scenarios(tags: list[str], channel: str | None, limit: int) -> list[dict]:
-    return _get("/scenarios", _params(channel, tags, limit)).json()
+def scenarios(
+    tags: list[str], channel: str | None, limit: int, hide_near_duplicates: bool = False
+) -> list[dict]:
+    return _get("/scenarios", _params(channel, tags, limit, hide_near_duplicates)).json()
 
 
 def tags() -> list[dict]:

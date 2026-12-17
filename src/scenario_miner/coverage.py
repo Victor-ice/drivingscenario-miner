@@ -97,12 +97,27 @@ def coverage_report(engine: Engine) -> dict:
         ).one()
         histogram = _histogram(conn)
         tags = _tag_counts(conn, names)
+        latest = conn.execute(
+            text(
+                "SELECT version, drop_name, counts FROM snapshots ORDER BY version DESC LIMIT 1"
+            )
+        ).first()
+    snapshot = (
+        {
+            "version": latest.version,
+            "drop_name": latest.drop_name,
+            "near_duplicates": int(latest.counts.get("near_duplicates", 0)),
+        }
+        if latest
+        else None
+    )
     return {
         "total_samples": total,
         "tags": tags,
         "by_scene": by_scene,
         "cooccurrence": cooccurrence,
         "can": {"with": with_can, "without": total - with_can},
+        "snapshot": snapshot,
         "redundancy": {
             "pairs": pairs,
             "quantiles": {"p50": p50, "p90": p90, "p99": p99},

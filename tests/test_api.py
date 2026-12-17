@@ -200,3 +200,25 @@ def test_coverage_empty_database(engine):
     assert rep["can"] == {"with": 0, "without": 0}
     assert rep["redundancy"]["pairs"] == 0
     assert rep["redundancy"]["quantiles"] == {"p50": None, "p90": None, "p99": None}
+
+
+def test_api_passes_hide_flag(client, engine):
+    from tests.test_search import _make_snapshot, _tag_all
+
+    _tag_all(engine)
+    allhits = client.get("/search", params={"q": "car", "limit": 50}).json()
+    marked = [h["frame_token"] for h in allhits[:4]]
+    _make_snapshot(engine, 1, marked)
+    on = client.get("/search", params={"q": "car", "limit": 50, "hide_near_duplicates": "true"})
+    assert on.status_code == 200
+    assert not {h["frame_token"] for h in on.json()} & set(marked)
+    assert len(on.json()) == len(allhits) - 4
+    off = client.get("/search", params={"q": "car", "limit": 50}).json()
+    assert len(off) == len(allhits)
+    sc = client.get(
+        "/scenarios", params={"tags": "a", "limit": 200, "hide_near_duplicates": "true"}
+    ).json()
+    assert len(sc) == len(allhits) - 4 and not {h["frame_token"] for h in sc} & set(marked)
+    assert len(client.get("/scenarios", params={"tags": "a", "limit": 200}).json()) == len(allhits)
+    snap = client.get("/coverage").json()["snapshot"]
+    assert snap["version"] == 1 and snap["near_duplicates"] == 4

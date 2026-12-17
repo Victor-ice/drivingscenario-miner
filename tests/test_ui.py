@@ -49,6 +49,7 @@ COVERAGE = {
     "by_scene": {"scene-0001": {"cyclist": 2, "rain": 0}},
     "cooccurrence": {"cyclist": {"cyclist": 2, "rain": 0}, "rain": {"cyclist": 0, "rain": 0}},
     "can": {"with": 3, "without": 1},
+    "snapshot": {"version": 2, "drop_name": "drop2", "near_duplicates": 410},
     "redundancy": {
         "pairs": 10,
         "quantiles": {"p50": 0.5, "p90": 0.8, "p99": 0.9},
@@ -64,8 +65,8 @@ COVERAGE = {
 def _patch(monkeypatch):
     tag_rows = [{"tag": "cyclist", "samples": 2, "share": 0.5}]
     monkeypatch.setattr(api_client, "tags", lambda: tag_rows)
-    monkeypatch.setattr(api_client, "scenarios", lambda t, c, n: [_hit("a"), _hit("b")])
-    monkeypatch.setattr(api_client, "search", lambda q, c, t, n: [_hit("s", 0.31)])
+    monkeypatch.setattr(api_client, "scenarios", lambda t, c, n, hide=False: [_hit("a"), _hit("b")])
+    monkeypatch.setattr(api_client, "search", lambda q, c, t, n, hide=False: [_hit("s", 0.31)])
     monkeypatch.setattr(api_client, "image_bytes", lambda hit: _png())
     st.cache_data.clear()
     monkeypatch.setattr(api_client, "coverage", lambda: COVERAGE)
@@ -137,3 +138,54 @@ def test_api_error_is_shown_not_raised(monkeypatch):
     at = AppTest.from_file(APP).run()
     assert not at.exception
     assert any("Cannot reach" in e.value for e in at.error)
+
+
+def test_ui_checkbox_sends_flag(monkeypatch):
+    _patch(monkeypatch)
+    seen = []
+
+    def fake_search(q, c, t, n, hide=False):
+        seen.append(hide)
+        return [_hit("s", 0.31)]
+
+    monkeypatch.setattr(api_client, "search", fake_search)
+    at = AppTest.from_file(APP).run()
+    box = at.checkbox[0]
+    assert box.label == "Hide near-duplicates (latest snapshot)"
+    assert box.value is False  # default off
+    at.text_input[0].set_value("bus").run()
+    assert seen[-1] is False
+    at.checkbox[0].check().run()
+    assert not at.exception
+    assert seen[-1] is True
+
+
+def test_ui_checkbox_sends_flag_for_tag_browse(monkeypatch):
+    _patch(monkeypatch)
+    seen = []
+
+    def fake(t, c, n, hide=False):
+        seen.append(hide)
+        return [_hit("a")]
+
+    monkeypatch.setattr(api_client, "scenarios", fake)
+    at = AppTest.from_file(APP).run()
+    at.checkbox[0].check()
+    at.multiselect[0].select("cyclist").run()
+    assert seen[-1] is True
+
+
+def test_coverage_shows_latest_snapshot(monkeypatch):
+    _patch(monkeypatch)
+    at = AppTest.from_file(APP).run()
+    at.sidebar.radio[0].set_value("Coverage").run()
+    assert any("snapshot v2" in m.value and "410" in m.value for m in at.main.markdown)
+
+
+def test_coverage_without_snapshot_says_so(monkeypatch):
+    _patch(monkeypatch)
+    monkeypatch.setattr(api_client, "coverage", lambda: {**COVERAGE, "snapshot": None})
+    at = AppTest.from_file(APP).run()
+    at.sidebar.radio[0].set_value("Coverage").run()
+    assert not at.exception
+    assert any("no snapshot yet" in m.value.lower() for m in at.main.markdown)

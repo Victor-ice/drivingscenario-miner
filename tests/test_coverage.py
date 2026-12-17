@@ -23,7 +23,7 @@ def seeded(engine, dataset_root):
 def test_coverage_shape(seeded):
     rep = coverage_report(seeded)
     assert set(rep) == {
-        "total_samples", "tags", "by_scene", "cooccurrence", "can", "redundancy",
+        "total_samples", "tags", "by_scene", "cooccurrence", "can", "snapshot", "redundancy",
     }  # fmt: skip
     total = rep["total_samples"]
     assert total == 4
@@ -35,6 +35,7 @@ def test_coverage_shape(seeded):
     assert {k: v for k, v in rep["by_scene"]["scene-0001"].items() if v} == {"a": 2, "b": 1}
     assert {k: v for k, v in rep["cooccurrence"]["a"].items() if v} == {"a": 2, "b": 1}
     assert rep["can"] == {"with": 1, "without": 3}
+    assert rep["snapshot"] is None
     assert rep["redundancy"]["pairs"] == 0
 
 

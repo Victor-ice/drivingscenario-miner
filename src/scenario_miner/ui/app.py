@@ -52,12 +52,13 @@ def search_page() -> None:
     channel = st.selectbox("Camera", ["All", *CHANNELS])
     chosen = st.multiselect("Tags", tag_options)
     limit = st.slider("Max results", 1, 50, 12)
+    hide = st.checkbox("Hide near-duplicates (latest snapshot)", value=False)
     channel = None if channel == "All" else channel
 
     if text.strip():
-        hits = api_client.search(text.strip(), channel, chosen, limit)
+        hits = api_client.search(text.strip(), channel, chosen, limit, hide)
     elif chosen:
-        hits = api_client.scenarios(chosen, channel, limit)
+        hits = api_client.scenarios(chosen, channel, limit, hide)
     else:
         st.info("Type a description, pick at least one tag, or both.")
         return
@@ -75,6 +76,14 @@ def coverage_page() -> None:
     st.header("Coverage")
     report = api_client.coverage()
     st.write(f"{report['total_samples']} samples in total.")
+    snap = report.get("snapshot")
+    if snap:
+        st.write(
+            f"Latest snapshot v{snap['version']}: {snap['near_duplicates']} frames marked "
+            "as near-duplicates (marked, not removed)."
+        )
+    else:
+        st.write("No snapshot yet, so no frames are marked as near-duplicates.")
 
     shares = pd.DataFrame(report["tags"]).set_index("tag")
     st.subheader("Share of samples per tag")
