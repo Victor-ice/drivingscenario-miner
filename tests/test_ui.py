@@ -49,7 +49,12 @@ COVERAGE = {
     "by_scene": {"scene-0001": {"cyclist": 2, "rain": 0}},
     "cooccurrence": {"cyclist": {"cyclist": 2, "rain": 0}, "rain": {"cyclist": 0, "rain": 0}},
     "can": {"with": 3, "without": 1},
-    "snapshot": {"version": 2, "drop_name": "drop2", "near_duplicates": 410},
+    "snapshot": {
+        "version": 2,
+        "drop_name": "drop2",
+        "near_duplicates": 410,
+        "near_dup_cutoff": 0.99,
+    },
     "redundancy": {
         "pairs": 10,
         "quantiles": {"p50": 0.5, "p90": 0.8, "p99": 0.9},
@@ -113,7 +118,10 @@ def test_coverage_page_renders(monkeypatch):
     assert any("3 samples with CAN" in m.value for m in at.main.markdown)
     assert any("Tags with no hits: rain." in m.value for m in at.main.markdown)
     assert any("7 pairs below 0.80" in c.value for c in at.caption)
-    assert any("provisional" in m.value for m in at.main.markdown)
+    # the marking cut-off comes from the snapshot; 0.95 is only the histogram's reference line
+    texts = [m.value for m in at.main.markdown]
+    assert any("410 frames marked" in t and "cut-off 0.99" in t for t in texts)
+    assert not any("provisional" in t for t in texts)
 
 
 def test_failed_image_is_fetched_again_on_next_run(monkeypatch):

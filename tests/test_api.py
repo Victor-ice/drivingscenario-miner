@@ -222,3 +222,4 @@ def test_api_passes_hide_flag(client, engine):
     assert len(client.get("/scenarios", params={"tags": "a", "limit": 200}).json()) == len(allhits)
     snap = client.get("/coverage").json()["snapshot"]
     assert snap["version"] == 1 and snap["near_duplicates"] == 4
+    assert snap["near_dup_cutoff"] == 0.95  # the snapshot's stored cut-off, not the constant

@@ -10,8 +10,12 @@ from sqlalchemy.orm import Session
 
 from scenario_miner.db import Frame, Sample, Scene
 
-# Provisional until the owner has judged the sheets from scripts/near_dup_sheets.py.
-NEAR_DUP_CUTOFF: float = 0.95
+# Old 0.95 (provisional, read off the similarity histogram) -> new 0.99 (owner-judged).
+# The owner judged 8 random consecutive-frame pairs per band (scripts/near_dup_sheets.py);
+# "nothing new" share per band, "?" excluded: 0.90-0.93 2/7, 0.93-0.95 6/8, 0.95-0.97 7/8,
+# 0.97-0.99 5/8, 0.99-1.00 7/8. No band met the >=90% rule (choose_cutoff gives None);
+# the owner chose the closest band, 0.99+ at 7/8 (88%). Each snapshot stores its own cut-off.
+NEAR_DUP_CUTOFF: float = 0.99
 
 
 def mark_near_duplicates(engine: Engine, scene_names: set[str], cutoff: float) -> set[str]:

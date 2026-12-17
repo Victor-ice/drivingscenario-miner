@@ -99,7 +99,8 @@ def coverage_report(engine: Engine) -> dict:
         tags = _tag_counts(conn, names)
         latest = conn.execute(
             text(
-                "SELECT version, drop_name, counts FROM snapshots ORDER BY version DESC LIMIT 1"
+                "SELECT version, drop_name, counts, near_dup_cutoff FROM snapshots "
+                "ORDER BY version DESC LIMIT 1"
             )
         ).first()
     snapshot = (
@@ -107,6 +108,7 @@ def coverage_report(engine: Engine) -> dict:
             "version": latest.version,
             "drop_name": latest.drop_name,
             "near_duplicates": int(latest.counts.get("near_duplicates", 0)),
+            "near_dup_cutoff": latest.near_dup_cutoff,
         }
         if latest
         else None
@@ -121,7 +123,8 @@ def coverage_report(engine: Engine) -> dict:
         "redundancy": {
             "pairs": pairs,
             "quantiles": {"p50": p50, "p90": p90, "p99": p99},
-            # 0.95 is a provisional cut-off read off the distribution, not yet checked by eye
+            # 0.95 is a fixed reference line for the distribution (the week 2 provisional value);
+            # frames are marked with the snapshot's own near_dup_cutoff (0.99 since week 3)
             "above_0_95": above,
             "histogram": histogram,
         },

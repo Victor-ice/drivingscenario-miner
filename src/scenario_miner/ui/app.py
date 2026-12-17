@@ -80,7 +80,7 @@ def coverage_page() -> None:
     if snap:
         st.write(
             f"Latest snapshot v{snap['version']}: {snap['near_duplicates']} frames marked "
-            "as near-duplicates (marked, not removed)."
+            f"as near-duplicates at cut-off {snap['near_dup_cutoff']:g} (marked, not removed)."
         )
     else:
         st.write("No snapshot yet, so no frames are marked as near-duplicates.")
@@ -107,8 +107,8 @@ def coverage_page() -> None:
     red = report["redundancy"]
     st.write(
         f"{red['pairs']} pairs of consecutive frames (same camera) compared; "
-        f"{red['above_0_95']} above 0.95 cosine similarity. 0.95 is a provisional cut-off "
-        "read off this distribution, not yet checked by looking at pairs."
+        f"{red['above_0_95']} above 0.95 cosine similarity (a fixed reference line). "
+        "Near-duplicates are marked with the snapshot's cut-off above, judged by eye on pairs."
     )
     st.table(pd.DataFrame([red["quantiles"]], index=["similarity"]))
     hist = red["histogram"]
