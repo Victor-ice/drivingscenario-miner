@@ -176,8 +176,11 @@ than 0.75 s apart (`MAX_MESSAGE_GAP_US`, 1.5× the period). Only about 250 gaps 
 holes (> 0.9 s). There is no pose-based fallback: one label definition only. *Builder's calls:* window
 length, the 1.0 m/s drop, and the class order are checked on the real data before any
 training (class counts per scene printed and recorded), and then frozen. If a class has
-fewer than 30 frames in total, it is merged as documented (e.g. turn_left + turn_right
-→ turn) **before** any model is trained.
+fewer than 30 frames in total, or appears in fewer than 2 scenes (with scene-level folds
+such a class can never be both trained on and tested), it is merged as documented (e.g.
+turn_left + turn_right → turn) **before** any model is trained. *Applied at the data
+check:* turn_right occurs only in scene-0916 (92 frames), so turn_left and turn_right are
+merged into `turn`; the stored labels keep left/right.
 
 ### Model and metric
 
