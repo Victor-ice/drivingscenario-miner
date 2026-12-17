@@ -37,10 +37,18 @@ MAX_GAP_US = 500_000
 # 500,000-510,000 us (jitter), only ~250 were real holes (> 0.9 s). A strict 500,000 dropped
 # about 85% of frames. Decided at the data check, before any training.
 MAX_MESSAGE_GAP_US = 750_000
-# Filled only by the ruling on classes too small to learn from (none so far).
-MERGED_CLASSES: dict[str, str] = {}
+# Training classes: left and right turns are merged. turn_right has 92/92 frames in scene-0916
+# only, so under scene-level folds it can never be both trained and tested. Merge rule: fewer
+# than 30 frames OR fewer than 2 scenes. Decided from label counts before any training (spec
+# commit 1af78b8). Stored labels keep left/right; the merge is applied when the pool is loaded.
+MERGED_CLASSES: dict[str, str] = {"turn_left": "turn", "turn_right": "turn"}
 
 _WINDOW_US = int(WINDOW_S * 1_000_000)
+
+
+def training_class(label: str) -> str:
+    """The class a stored label trains and is scored as (MERGED_CLASSES applied)."""
+    return MERGED_CLASSES.get(label, label)
 
 
 @dataclass

@@ -15,6 +15,7 @@ from scenario_miner.labels import (
     current_state,
     label_training_frames,
     next_move,
+    training_class,
 )
 from scenario_miner.training_frames import load_front_frame_rows, sync_training_frames
 from tests.fixtures import (
@@ -46,6 +47,15 @@ def steady(speed, yaw=0.0):
 def test_constants():
     assert LABEL_VERSION == "next-move-v1"
     assert CLASSES == ("keep_going", "slow_down", "stop", "turn_left", "turn_right")
+
+
+def test_training_class_merges_turns():
+    assert training_class("turn_left") == training_class("turn_right") == "turn"
+    assert [training_class(c) for c in ("keep_going", "slow_down", "stop")] == [
+        "keep_going",
+        "slow_down",
+        "stop",
+    ]
 
 
 def test_keep_going():
@@ -233,3 +243,4 @@ def test_label_report_prints_counts(engine, cli_env):
     assert result.exit_code == 0, result.output
     assert SCENE_NAMES[0] in result.output and "total" in result.output
     assert "dropped" in result.output
+    assert "training classes: " in result.output and " turn " in result.output

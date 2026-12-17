@@ -116,7 +116,12 @@ def label_report() -> None:
     from sqlalchemy import func, select
 
     from scenario_miner.db import Scene, TrainingFrame
-    from scenario_miner.labels import CLASSES, LABEL_VERSION, label_training_frames
+    from scenario_miner.labels import (
+        CLASSES,
+        LABEL_VERSION,
+        label_training_frames,
+        training_class,
+    )
 
     settings = get_settings()
     engine = make_engine(settings.database_url)
@@ -149,6 +154,11 @@ def label_report() -> None:
         + " ".join(f"{totals[c]:>10}" for c in CLASSES)
         + f" {sum(summary.dropped.values()):>10}"
     )
+
+    merged: dict[str, int] = {}
+    for c in CLASSES:
+        merged[training_class(c)] = merged.get(training_class(c), 0) + totals[c]
+    typer.echo("training classes: " + ", ".join(f"{k} {v}" for k, v in merged.items()))
 
 
 @app.command()
