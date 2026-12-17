@@ -22,8 +22,14 @@ from typer.testing import CliRunner
 
 from scenario_miner import alert_inbox
 from scenario_miner.cli import app as cli_app
-from scenario_miner.cli import ensure_route_up, render_drop_summary, render_unchanged
+from scenario_miner.cli import (
+    ensure_route_up,
+    render_drop_summary,
+    render_drops_header,
+    render_unchanged,
+)
 from scenario_miner.config import get_settings
+from scenario_miner.drops import Drop
 from scenario_miner.index import IndexResult
 from scenario_miner.pipeline import DropResult
 from scenario_miner.snapshots import SnapshotInfo, code_fingerprint
@@ -112,6 +118,14 @@ def test_drop_summary_without_tag_changes_says_none():
     assert lines[0] == "drop1: 1 new scene, 4 frames"
     assert "  new tags: none" in lines
     assert not any(line.startswith("  dashboard:") for line in lines)
+
+
+def test_drops_header_labels_the_split_as_simulated_arrival():
+    drops = [Drop("drop1", ("scene-0061", "scene-0103")), Drop("drop2", ("scene-0796",))]
+    assert render_drops_header(drops, "v1.0-mini") == (
+        "drops: simulated arrival of recordings "
+        "(nuScenes v1.0-mini split into 2 drops by scene name)"
+    )
 
 
 def test_unchanged_line_exact():
@@ -378,6 +392,11 @@ def test_demo_runs_both_drops_then_the_first_again(flow_env, engine):
     result = invoke("demo")
     assert result.exit_code == 0, result.output
     out = result.output.splitlines()
+    # the drop split is a simulation, and the output says so before any drop runs
+    assert out[0] == (
+        "drops: simulated arrival of recordings "
+        "(nuScenes v1.0-mini split into 2 drops by scene name)"
+    )
     assert any(line.startswith("d1: 1 new scene,") for line in out)
     assert any(line.startswith("d2: 1 new scene,") for line in out)
     # the latest snapshot (v2) already covers d1, so no v3 is made

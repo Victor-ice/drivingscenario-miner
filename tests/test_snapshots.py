@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 from sqlalchemy import text
 
 import scenario_miner
@@ -269,6 +270,20 @@ def test_verify_fails_when_input_file_changed(engine, data, repo):
     result = verify(engine, data, repo, 1)
     assert not result.ok
     assert "inputs changed: can_bus" in result.lines
+
+
+def test_verify_fails_when_a_non_front_camera_image_changed(engine, data, repo):
+    # embeddings and near-duplicate marks read all cameras, so every camera is fingerprinted
+    process(engine, data, set(SCENE_NAMES))
+    snap(engine, data, repo, "d1")
+    with engine.connect() as conn:
+        back = conn.execute(
+            text("SELECT filename FROM frames WHERE channel = 'CAM_BACK' ORDER BY token LIMIT 1")
+        ).scalar()
+    Image.new("RGB", (16, 16), (1, 2, 3)).save(data / back, "JPEG")
+    result = verify(engine, data, repo, 1)
+    assert not result.ok
+    assert "inputs changed: images" in result.lines, result.lines
 
 
 def test_verify_fails_on_code_fingerprint_change(engine, data, repo):

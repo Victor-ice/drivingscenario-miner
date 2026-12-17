@@ -51,7 +51,7 @@ CODE_FILES: tuple[str, ...] = (
     "tags/*.py",
 )
 CAN_MESSAGES = ("vehicle_monitor", "zoe_veh_info")  # the CAN files can_bus.py reads
-INPUT_GROUPS = ("metadata", "maps", "can_bus", "cam_front")
+INPUT_GROUPS = ("metadata", "maps", "can_bus", "cam_front", "images")
 EMBEDDING_TOLERANCE = 0.999
 
 
@@ -179,11 +179,16 @@ def _scene_locations(table_dir: Path, scene_names: set[str]) -> set[str]:
 
 
 def input_fingerprints(
-    data_root: Path, version: str, scene_names: set[str], frames: list[str]
+    data_root: Path,
+    version: str,
+    scene_names: set[str],
+    cam_front: list[str],
+    images: list[str],
 ) -> dict[str, str]:
     """One SHA-256 per input group: metadata (the version's JSON tables), maps (expansion files
-    of the scenes' locations), can_bus (the scenes' CAN files), cam_front (the listed images,
-    paths relative to data_root)."""
+    of the scenes' locations), can_bus (the scenes' CAN files), cam_front (the front-camera
+    images, read for night brightness) and images (every camera's images, read for the
+    embeddings and so the near-duplicate marks). Image paths are relative to data_root."""
     data_root = Path(data_root)
     table_dir = data_root / version
     metadata = [f"{version}/{p.name}" for p in table_dir.glob("*.json")]
@@ -193,7 +198,8 @@ def input_fingerprints(
         "metadata": _hash_files(data_root, metadata),
         "maps": _hash_files(data_root, maps),
         "can_bus": _hash_files(data_root, can),
-        "cam_front": _hash_files(data_root, frames),
+        "cam_front": _hash_files(data_root, cam_front),
+        "images": _hash_files(data_root, images),
     }
 
 
@@ -350,6 +356,7 @@ def create_snapshot(
             )
         ]
         cam_front = [f.filename for f in frames if f.channel == "CAM_FRONT"]
+        images = [f.filename for f in frames]
         version = (_latest_version(conn) or 0) + 1
         counts = {
             "scenes": len(scenes),
@@ -370,7 +377,7 @@ def create_snapshot(
                 embedder=embedder_identity,
                 near_dup_cutoff=cutoff,
                 input_fingerprints=input_fingerprints(
-                    data_root, nuscenes_version, scenes, cam_front
+                    data_root, nuscenes_version, scenes, cam_front, images
                 ),
                 tags_hash=tags_hash(tag_rows),
                 counts=counts,
@@ -515,6 +522,7 @@ def _preconditions(
     repo_root: Path,
     scenes: set[str],
     cam_front: list[str],
+    images: list[str],
 ) -> tuple[bool, list[str]]:
     v = snap.version
     lines = []
@@ -549,7 +557,7 @@ def _preconditions(
     else:
         ok = False
         lines.append(f"embedder differs: snapshot {snap.embedder}, given {embedder.identity}")
-    now = input_fingerprints(data_root, nuscenes_version, scenes, cam_front)
+    now = input_fingerprints(data_root, nuscenes_version, scenes, cam_front, images)
     changed = [g for g in INPUT_GROUPS if now.get(g) != snap.input_fingerprints.get(g)]
     if changed:
         ok = False
@@ -652,16 +660,21 @@ def verify_snapshot(
             return VerifyResult(False, [f"snapshot v{version} does not exist"])
         members = _members(session, version)
         scenes = _scenes_of(session, members)
-        cam_front = list(
-            session.scalars(
-                select(Frame.filename).where(
-                    Frame.channel == "CAM_FRONT", Frame.sample_token.in_(members)
-                )
-            )
-        )
+        frames = session.execute(
+            select(Frame.channel, Frame.filename).where(Frame.sample_token.in_(members))
+        ).all()
+        cam_front = [f.filename for f in frames if f.channel == "CAM_FRONT"]
+        images = [f.filename for f in frames]
         lines = [f"verifying snapshot v{version} (drop {snap.drop_name})"]
         ok, pre = _preconditions(
-            snap, Path(data_root), nuscenes_version, embedder, repo_root, scenes, cam_front
+            snap,
+            Path(data_root),
+            nuscenes_version,
+            embedder,
+            repo_root,
+            scenes,
+            cam_front,
+            images,
         )
         lines += pre
         if not ok:

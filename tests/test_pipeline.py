@@ -22,10 +22,12 @@ from sqlalchemy import text
 
 from scenario_miner import near_duplicates, pipeline
 from scenario_miner.config import get_settings
+from scenario_miner.embedder import HashEmbedder
 from scenario_miner.nuscenes import load_tables
 from scenario_miner.outage import ToxiproxyOutage
+from scenario_miner.snapshots import verify_snapshot
 from scenario_miner.tags.thresholds import RULES_VERSION
-from tests.conftest import PIPELINE_UI_URL
+from tests.conftest import PIPELINE_UI_URL, REPO_ROOT
 
 pytestmark = pytest.mark.pipeline
 
@@ -136,6 +138,11 @@ def test_two_drops_create_v1_then_v2(run_env, engine, receiver):
     assert members(engine, 1) == {"sample-1-1", "sample-1-2"}
     assert scalar(engine, "SELECT count(*) FROM frames WHERE embedding IS NULL") == 0
     assert receiver.bodies("/alert") == []
+    # the flow-made snapshots verify (engine: the direct URL, not the forwarder)
+    for version in (1, 2):
+        result = verify_snapshot(engine, run_env, "v1.0-mini", version, HashEmbedder(), REPO_ROOT)
+        assert result.ok, result.lines
+        assert result.lines[-1] == f"verify v{version}: OK"
 
 
 def test_near_duplicates_cover_all_snapshot_members(run_env, engine, monkeypatch):

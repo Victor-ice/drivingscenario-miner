@@ -17,6 +17,7 @@ from scenario_miner.config import Settings, get_settings
 from scenario_miner.db import init_db, make_engine
 
 if TYPE_CHECKING:
+    from scenario_miner.drops import Drop
     from scenario_miner.pipeline import DropResult
 
 app = typer.Typer(help="Driving scenario miner", no_args_is_help=True)
@@ -97,6 +98,14 @@ class OutageMode(StrEnum):
 
 def _plural(n: int, word: str) -> str:
     return f"{n:,} {word}" if n == 1 else f"{n:,} {word}s"
+
+
+def render_drops_header(drops: "list[Drop]", nuscenes_version: str) -> str:
+    """The demo's first line: the drops are one download split up, not real arrivals."""
+    return (
+        "drops: simulated arrival of recordings "
+        f"(nuScenes {nuscenes_version} split into {len(drops)} drops by scene name)"
+    )
 
 
 def render_unchanged(result: "DropResult") -> str:
@@ -345,6 +354,7 @@ def demo(
     if len(drops) < 2:
         typer.echo(f"error: the demo needs two drops in {settings.drops_file}", err=True)
         raise typer.Exit(1)
+    typer.echo(render_drops_header(drops, settings.nuscenes_version))
     first, second = drops[0].name, drops[1].name
     plan = [
         (first, OutageMode.none),
