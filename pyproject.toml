@@ -24,6 +24,7 @@ dependencies = [
     "matplotlib",  # pandas' Styler.background_gradient on the Coverage page
     "httpx",
     "prefect==3.9.8",  # exact pin; the prefect-server image uses the same version
+    "scikit-learn==1.9.1",  # exact pin: reproducible numbers; 1.10 replaces C with alpha
 ]
 
 [project.optional-dependencies]
