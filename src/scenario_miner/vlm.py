@@ -47,15 +47,16 @@ the car's lane or path (about one lane wide, centred on the car).
 - pedestrian_on_crosswalk: a pedestrian is standing on or walking across a marked \
 crosswalk near the car (within about 30 m).
 - cyclist: a person riding a bicycle (not a motorcycle) is within about 30 m of the car.
-- congestion: the car is moving slowly in dense traffic, with several vehicles ahead of it \
-going the same way (not oncoming cars).
-- first_in_line: the car is stopped or nearly stopped at a stop line or junction entrance, \
-with no vehicle directly in front of it.
+- congestion: dense traffic is visible: several vehicles queued close ahead of the car, \
+going the same way as the car (not oncoming, not parked).
+- first_in_line: a painted stop line across the car's lane is visible ahead, within about \
+15 m, and no vehicle is between the car and that line (the car is first in the queue at the line).
 
 Reply with ONLY a JSON object with exactly these 8 keys, each "yes" or "no". \
-The example shows the format only; give your own answers.
-{"night": "no", "rain": "no", "at_intersection": "no", "pedestrian_in_path": "no", \
-"pedestrian_on_crosswalk": "no", "cyclist": "no", "congestion": "no", "first_in_line": "no"}"""
+Use this form:
+{"night": "yes or no", "rain": "yes or no", "at_intersection": "yes or no", \
+"pedestrian_in_path": "yes or no", "pedestrian_on_crosswalk": "yes or no", \
+"cyclist": "yes or no", "congestion": "yes or no", "first_in_line": "yes or no"}"""
 
 
 def prompt_hash() -> str:

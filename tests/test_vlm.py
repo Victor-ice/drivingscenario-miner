@@ -197,3 +197,9 @@ def test_coverage_ignores_vlm_rows(engine, tmp_path: Path):
 
 def test_module_import_needs_no_ml_libraries():
     assert not hasattr(vlm, "torch") and not hasattr(vlm, "transformers")
+
+
+def test_prompt_template_is_neutral():
+    # a filled-in example (e.g. all "no") would bias small models toward copying it
+    assert parse_answer(PROMPT) is None
+    assert '"night": "no"' not in PROMPT and '"night": "yes"' not in PROMPT
