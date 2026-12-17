@@ -313,3 +313,61 @@ def add_maps_and_can(root: Path) -> Path:
     make_can_bus(root, SCENE_NAMES[0], FIRST_SAMPLE_US, seconds=5.0, speed_mps=0.0, decel_at=None)
     make_can_bus(root, SCENE_NAMES[1], FIRST_SAMPLE_US, seconds=5.0, speed_mps=8.0, decel_at=1.2)
     return root
+
+
+def add_front_sweeps(root: Path, per_scene: int = 8) -> list[str]:
+    """Append `per_scene` CAM_FRONT sweeps (plus images) to each scene, return their tokens.
+
+    Sweeps are spaced 0.15 s apart starting 0.2 s before the scene's first keyframe, so
+    they fall before, between and after the keyframes. Each belongs to the latest sample
+    at or before it (the first sample for the early ones), like real nuScenes sweeps.
+    """
+    table_dir = root / "v1.0-mini"
+    samples = json.loads((table_dir / "sample.json").read_text())
+    sample_data = json.loads((table_dir / "sample_data.json").read_text())
+    ego_poses = json.loads((table_dir / "ego_pose.json").read_text())
+    tokens: list[str] = []
+    for si in (1, 2):
+        scene = sorted(
+            (s for s in samples if s["scene_token"] == f"scene-tok-{si}"),
+            key=lambda s: s["timestamp"],
+        )
+        for k in range(per_scene):
+            ts = scene[0]["timestamp"] - 200_000 + k * 150_000
+            owner = [s for s in scene if s["timestamp"] <= ts]
+            token = f"sd-sweep-{si}-{k}"
+            filename = f"sweeps/CAM_FRONT/{token}.jpg"
+            path = root / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            n = si * 100 + k
+            Image.new(
+                "RGB", (16, 16), ((n * 31) % 256, (n * 57 + 11) % 256, (n * 13 + 90) % 256)
+            ).save(path, "JPEG")
+            ego_poses.append(
+                {
+                    "token": f"ego-{token}",
+                    "translation": [0.0, 0.0, 0.0],
+                    "rotation": [1.0, 0.0, 0.0, 0.0],
+                    "timestamp": ts,
+                }
+            )
+            sample_data.append(
+                {
+                    "token": token,
+                    "sample_token": (owner[-1] if owner else scene[0])["token"],
+                    "ego_pose_token": f"ego-{token}",
+                    "calibrated_sensor_token": "calib-CAM_FRONT",
+                    "filename": filename,
+                    "fileformat": "jpg",
+                    "width": 16,
+                    "height": 16,
+                    "timestamp": ts,
+                    "is_key_frame": False,
+                    "prev": "",
+                    "next": "",
+                }
+            )
+            tokens.append(token)
+    _write(table_dir / "sample_data.json", sample_data)
+    _write(table_dir / "ego_pose.json", ego_poses)
+    return tokens

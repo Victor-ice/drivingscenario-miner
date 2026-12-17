@@ -72,6 +72,39 @@ def index(
     )
 
 
+@app.command("embed-training-frames")
+def embed_training_frames_cmd(
+    no_cache: Annotated[bool, typer.Option(help="Ignore the embedding cache")] = False,
+) -> None:
+    """Load front-camera keyframes and sweeps and embed those without a vector."""
+    from sqlalchemy import select
+
+    from scenario_miner.db import Scene
+    from scenario_miner.embedder import get_embedder
+    from scenario_miner.training_frames import (
+        embed_training_frames,
+        load_front_frame_rows,
+        sync_training_frames,
+    )
+
+    settings = get_settings()
+    if not settings.nuscenes_root.is_dir():
+        typer.echo(f"error: nuScenes data root not found: {settings.nuscenes_root}", err=True)
+        raise typer.Exit(1)
+    engine = make_engine(settings.database_url)
+    init_db(engine)
+    with engine.connect() as conn:
+        scene_names = set(conn.execute(select(Scene.name)).scalars())
+    rows = load_front_frame_rows(settings.nuscenes_root, settings.nuscenes_version, scene_names)
+    sync_training_frames(engine, rows)
+    result = embed_training_frames(
+        engine, get_embedder(settings.embedder), settings.nuscenes_root, use_cache=not no_cache
+    )
+    typer.echo(
+        f"training frames: {result.total} ({result.computed} computed, {result.cached} from cache)"
+    )
+
+
 @app.command()
 def tag() -> None:
     """Compute rule-based scenario tags for every sample."""

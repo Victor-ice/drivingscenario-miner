@@ -173,6 +173,27 @@ class SnapshotNearDuplicate(Base):
     frame_token: Mapped[str] = mapped_column(ForeignKey("frames.token"), primary_key=True)
 
 
+class TrainingFrame(Base):
+    """A front-camera frame (keyframe or sweep) used to train the next-move model.
+
+    Kept apart from `frames` so search, coverage, snapshots and week 1-3 counts never see sweeps.
+    """
+
+    __tablename__ = "training_frames"
+
+    token: Mapped[str] = mapped_column(String, primary_key=True)  # sample_data token
+    scene_name: Mapped[str] = mapped_column(String, index=True)
+    timestamp: Mapped[int] = mapped_column(BigInteger)  # microseconds
+    filename: Mapped[str] = mapped_column(String)
+    is_key_frame: Mapped[bool] = mapped_column(Boolean)
+    nearest_sample_token: Mapped[str] = mapped_column(String)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    label: Mapped[str | None] = mapped_column(String, nullable=True)
+    label_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    speed_mps: Mapped[float | None] = mapped_column(nullable=True)
+    yaw_rate: Mapped[float | None] = mapped_column(nullable=True)
+
+
 # Columns added after week 1: create_all never alters existing tables, so init_db adds them.
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("samples", "ego_yaw", "DOUBLE PRECISION"),
