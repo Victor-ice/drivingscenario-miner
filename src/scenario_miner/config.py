@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     repo_root: Path = Path("/app")
     outage_seconds: float = 12.0  # length of the injected `short` outage
 
+    # --- week 4: MLflow (experiment tracking + model registry) ---
+    mlflow_tracking_uri: str = "http://mlflow:5000"
+    mlflow_ui_url: str = "http://localhost:5000"  # links printed for the host's browser
+
     @property
     def pipeline_db_url(self) -> str:
         return self.pipeline_database_url or self.database_url

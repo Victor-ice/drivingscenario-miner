@@ -1,0 +1,136 @@
+import time
+
+import mlflow
+import pytest
+from mlflow import MlflowClient
+from sklearn.dummy import DummyClassifier
+
+from scenario_miner.experiment import FitResult
+from scenario_miner.tracking import (
+    MODEL_NAME,
+    MlflowLogger,
+    TrackingUnavailable,
+    check_reachable,
+    register_final_model,
+    run_url,
+)
+
+PARAMS = {"budget": 400, "n_folds": 5, "seeds": "0-19", "cutoff": 0.9, "model": "logreg"}
+TAGS = {
+    "snapshot_version": "3",
+    "dataset_fingerprint": "abc",
+    "label_version": "next-move-v1",
+    "code_fingerprint": "def",
+    "git_commit": "123",
+    "embedder": "clip",
+}
+
+
+def fit(method="curated", seed=0, fold=0, skipped=None, ba=0.7):
+    ok = skipped is None
+    return FitResult(
+        method=method,
+        seed=seed,
+        fold=fold,
+        n_train=40,
+        C=1.0,
+        balanced_accuracy=ba if ok else None,
+        macro_f1=0.6 if ok else None,
+        skipped=skipped,
+        y_true=["stop"] if ok else [],
+        y_pred=["stop"] if ok else [],
+        test_tags=[frozenset()] if ok else [],
+    )
+
+
+@pytest.fixture
+def uri(tmp_path):
+    return f"sqlite:///{tmp_path}/mlflow.db"
+
+
+def children(uri, logger):
+    client = MlflowClient(uri)
+    runs = client.search_runs([logger.experiment_id], max_results=100)
+    parent = [r for r in runs if "mlflow.parentRunId" not in r.data.tags]
+    kids = [r for r in runs if "mlflow.parentRunId" in r.data.tags]
+    return parent, kids
+
+
+def test_child_run_per_fit_with_params_and_metrics(uri, tmp_path):
+    logger = MlflowLogger(uri, artifact_location=str(tmp_path / "art"))
+    logger.start(PARAMS, TAGS)
+    for seed in range(3):
+        logger.log_fit(fit(seed=seed, fold=seed, ba=0.5 + seed / 10))
+    logger.finish({"diff_mean": 0.02, "skipped": 0})
+    parent, kids = children(uri, logger)
+    assert len(parent) == 1 and len(kids) == 3
+    assert parent[0].data.tags["snapshot_version"] == "3"
+    assert parent[0].data.params["budget"] == "400"
+    assert parent[0].data.metrics["diff_mean"] == 0.02
+    assert parent[0].info.status == "FINISHED"
+    assert {k.data.tags["mlflow.parentRunId"] for k in kids} == {parent[0].info.run_id}
+    kid = next(k for k in kids if k.data.params["seed"] == "2")
+    assert kid.data.params == {
+        "method": "curated",
+        "seed": "2",
+        "fold": "2",
+        "C": "1.0",
+        "n_train": "40",
+    }
+    assert kid.data.metrics["balanced_accuracy"] == pytest.approx(0.7)
+    assert kid.data.metrics["macro_f1"] == pytest.approx(0.6)
+    assert MlflowClient(uri).list_artifacts(kid.info.run_id) == []
+
+
+def test_skipped_fit_has_reason_and_no_metrics(uri, tmp_path):
+    logger = MlflowLogger(uri, artifact_location=str(tmp_path / "art"))
+    logger.start(PARAMS, TAGS)
+    logger.log_fit(fit(skipped="one class in training subset"))
+    logger.finish({})
+    _, kids = children(uri, logger)
+    assert kids[0].data.tags["skipped"] == "one class in training subset"
+    assert kids[0].data.metrics == {}
+    assert kids[0].data.params["method"] == "curated"
+
+
+def test_register_final_model_tags(uri, tmp_path):
+    model = DummyClassifier().fit([[0.0], [1.0]], ["a", "b"])
+    tags = {
+        **TAGS,
+        "selection_method": "curated",
+        "selection_reason": "no measurable difference",
+    }
+    version = register_final_model(
+        uri,
+        model,
+        tags,
+        params={"n_train": 40},
+        artifact_location=str(tmp_path / "art"),
+    )
+    assert version == "1"
+    client = MlflowClient(uri)
+    mv = client.get_model_version(MODEL_NAME, "1")
+    assert mv.tags["snapshot_version"] == "3"
+    assert mv.tags["selection_method"] == "curated"
+    assert mv.tags["selection_reason"] == "no measurable difference"
+    assert set(tags) <= set(mv.tags)
+    run = client.get_run(mv.run_id)
+    assert run.data.params["n_train"] == "40"
+    assert "mlflow.parentRunId" not in run.data.tags
+    loaded = mlflow.sklearn.load_model(f"models:/{MODEL_NAME}/1")
+    assert list(loaded.predict([[0.0]])) == ["a"]
+
+
+def test_check_reachable_fails_fast(uri):
+    start = time.monotonic()
+    with pytest.raises(TrackingUnavailable, match="127.0.0.1:9"):
+        check_reachable("http://127.0.0.1:9")
+    assert time.monotonic() - start < 10
+    check_reachable(uri)  # a local database is reachable
+
+
+def test_run_url():
+    assert (
+        run_url("http://localhost:5000/", "1", "abc")
+        == "http://localhost:5000/#/experiments/1/runs/abc"
+    )

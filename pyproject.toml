@@ -25,6 +25,7 @@ dependencies = [
     "httpx",
     "prefect==3.9.8",  # exact pin; the prefect-server image uses the same version
     "scikit-learn==1.9.1",  # exact pin: reproducible numbers; 1.10 replaces C with alpha
+    "mlflow==3.18.1",  # exact pin; the mlflow server image uses the same version
 ]
 
 [project.optional-dependencies]
@@ -63,4 +64,8 @@ markers = [
     "pipeline: runs the Prefect flow end to end (fixture data, injected outage)",
 ]
 addopts = "-m 'not clip'"
+filterwarnings = [
+    # raised inside mlflow's own sqlalchemy store when it opens a database (nothing of ours)
+    "ignore:The ``noload`` loader strategy is deprecated:sqlalchemy.exc.SADeprecationWarning",
+]
 testpaths = ["tests"]

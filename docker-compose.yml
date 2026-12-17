@@ -133,7 +133,29 @@ services:
       alert-inbox:
         condition: service_healthy
 
+  # --- week 4: experiment tracking and model registry ------------------------------------------
+
+  # MLflow UI + tracking API + model registry: http://localhost:5000
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.1  # same version as the mlflow pin in pyproject.toml
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --artifacts-destination /mlflow/artifacts
+      --allowed-hosts "mlflow:5000,localhost:5000,127.0.0.1:5000"
+    volumes:
+      - mlflow-data:/mlflow  # runs, registry and model files survive restarts
+    ports:
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
 volumes:
   pgdata:
   model-cache:
   prefect-data:
+  mlflow-data:
