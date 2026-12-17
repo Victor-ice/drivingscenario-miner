@@ -111,7 +111,7 @@ New entries are added as the project grows.
 - **Also:** the top 5 is often one scene, because keyframes 0.5 s apart look nearly
   identical.
 - **What it motivates:** week 2 tags from 3D boxes and ego motion; week 3 near-duplicate
-  removal.
+  marking (with a search option to hide them).
 - **Say it:** "CLIP is good at scene-level retrieval and weak on exactly the small long-tail
   objects AV teams care about, which is why I add structured tags from the 3D labels."
 
@@ -276,22 +276,23 @@ New entries are added as the project grows.
 - **Say it:** "Everything is in the car's frame, and I learned where its origin is the hard
   way: a pedestrian 0.4 m 'ahead' of the rear axle is standing next to the door."
 
-### Redundancy is measured, not removed, in week 2
+### Redundancy measured first, in week 2
 
 - **Decision:** store the CLIP similarity of each frame to the previous keyframe of the same
-  camera, and report its distribution; deletion waits for week 3's dataset builds.
+  camera, and report its distribution; week 3 marks near-duplicates from it (nothing is
+  deleted).
 - **Why:** last week's top-5 results were often one scene repeated. Measuring first means
   the dedup threshold in week 3 is chosen from data, not guessed.
 - **Measured:** over 2,364 pairs of consecutive keyframes from the same camera, the CLIP
   cosine similarity has median 0.933, 90th percentile 0.987 and 99th percentile 0.996;
   913 pairs (39%) are above 0.95. The Coverage page draws the histogram.
-- **Trade-off:** 0.95 is a provisional cut-off read off this distribution. Nobody has yet
-  looked at pairs just above and just below it, so "above 0.95" is not yet a verified
-  "near-duplicate". Week 3 does that check by eye when it builds near-duplicate removal,
-  and may move the number.
+- **Trade-off:** 0.95 was a provisional cut-off read off this distribution, not yet checked
+  by looking at pairs. Week 3 did that check by eye and moved the marking cut-off to 0.99
+  (see "Near-duplicates marked, with a cut-off judged by eye" below); the coverage report
+  keeps 0.95 only as a fixed reference line. Nothing is deleted.
 - **Say it:** "Neighbouring keyframes are very similar to CLIP: median cosine 0.93, and two
-  in five pairs above 0.95. I measured that first; which cut-off really means 'duplicate'
-  gets checked by eye before anything is deleted."
+  in five pairs above 0.95. I measured that first, then checked pairs by eye before fixing
+  the near-duplicate cut-off."
 
 ### Streamlit UI that only talks to the API
 
@@ -375,7 +376,11 @@ New entries are added as the project grows.
   histogram, 83.5 to 93.2, rather than a round number, and 10 of 10 judged hits
   were night."
 
-## Pipeline, snapshots and near-duplicates (week 3, decided; measurements added as they are made)
+## Pipeline, snapshots and near-duplicates (week 3, with the numbers measured on nuScenes mini)
+
+Measured on the owner's laptop (8 CPUs, no GPU) on 2026-12-17, with `reset-demo --yes`
+followed by `demo --inject-outage`: 72 s wall clock for the whole demo including container
+start (54 s on a second run), with every embedding from the cache.
 
 ### Data drops instead of one static dataset
 - **Decision:** split nuScenes mini into two drops (scenes sorted by name, 5 + 5) and
@@ -386,8 +391,14 @@ New entries are added as the project grows.
 - **Trade-off:** it is a simulation of arrival (one download, split), and the output says
   so. The sort happens to put all three night scenes in drop 2; the split was not chosen
   for effect.
-- **Say it:** "I simulated data arriving in drops so the pipeline is incremental: a second
-  run of the same drop does nothing."
+- **Measured:** drop 1 = 5 scenes, 202 samples, 1,212 frames, 368 tag rows; drop 2 = the
+  other 5 scenes, 202 samples, 1,212 frames, 337 tag rows. Together 705, the same as week 2's
+  one-shot `tag` run, and `verify` confirms 705/705. Rerunning a covered drop prints "0 new
+  scenes, snapshot v2 unchanged", takes 0.05–0.07 s in Prefect and creates no snapshot. After
+  a failed run had ingested drop 1 but not embedded it, the next run finished the drop.
+- **Say it:** "Mini is one download, so I split it into two drops of five scenes to simulate
+  recordings arriving. Drop 2 processed only its own 1,212 frames, and rerunning drop 1
+  took 0.07 seconds and created nothing."
 
 ### Prefect, with its dashboard
 - **Decision:** orchestrate ingest → index → tag → near-duplicates → snapshot as a Prefect
@@ -397,7 +408,16 @@ New entries are added as the project grows.
   (no separate scheduler or webserver to run) and named in the posting.
 - **Alternatives:** Prefect without a server (retries only visible as log lines);
   Airflow (heavier for a one-machine project).
-- **Trade-off:** one more service to run and pin.
+- **Trade-off:** one more service to run and pin (Prefect 3.9.8 in `pyproject.toml` and the
+  same tag for the server image). Prefect's own log lines are noisy, so the CLI prints its
+  own short summary; the dashboard keeps every line.
+- **Measured:** five tasks per drop, each with 3 retries and 5 / 10 / 20 s backoff. In the
+  recorded demo, drop 1's flow ran 25 s and drop 2's ran 40 s, including the outage, by
+  Prefect's run time; a second run took 17 s and 30 s. Drop 2's `index_new_frames` task
+  shows a run count of 3 and the other four tasks show 1.
+- **Say it:** "Each drop is a Prefect flow of five tasks with three retries and 5, 10, 20
+  second backoff. Drop 2 ran in 40 seconds through an injected outage, and the dashboard
+  shows the index task's three attempts."
 
 ### Fault injection with a real network failure
 - **Decision:** `--inject-outage` cuts the pipeline's database connection through a
@@ -407,46 +427,102 @@ New entries are added as the project grows.
   own code would test our code, not the retry; a refused connection is the real thing.
   Deliberate, labelled failure is standard practice (fault injection, chaos testing).
 - **Trade-off:** one more service; only the pipeline goes through the proxy, so the API
-  and UI are unaffected.
-- **Say it:** "I didn't just configure retries, I proved them: the demo cuts the
-  database, two attempts fail, the third succeeds, and when retries run out an alert
-  fires."
+  and UI are unaffected. CI has no toxiproxy, so its tests pause a small in-process TCP
+  forwarder instead (also real refused connections).
+- **Measured:** drop 2 in the recorded demo, from Prefect's log timestamps, with t = 0 at
+  the first failure:
+  - attempt 1 failed at t = 0 s;
+  - attempt 2 failed at t = 5.0 s;
+  - the proxy came back at t = 12.0 s;
+  - attempt 3 started at about t = 15 s and succeeded at t = 30.1 s, after loading 1,212
+    vectors from the cache.
+
+  The error is psycopg's "Connection refused" on the proxy port. Three recorded demo runs
+  (2026-12-13 and twice on 2026-12-17) show the same pattern: two failures, then success.
+- **Say it:** "I didn't just configure retries, I proved them: the demo cuts the database
+  for 12 seconds, attempts at 0 and 5 seconds fail, the third succeeds after it comes back,
+  and when retries run out an alert fires."
 
 ### Alerts to a webhook
-- **Decision:** when a task exhausts its retries, a failure hook posts to a webhook: a
-  small local alert inbox by default, Slack when a Slack webhook URL is set.
+- **Decision:** when a task exhausts its retries, the flow-level failure hook posts one
+  alert to a webhook: a small local alert inbox by default, Slack when a Slack webhook URL
+  is set (`ALERT_WEBHOOK_URL`; the payload has Slack's `text` field).
 - **Why:** retries cover short glitches; a person has to hear about the rest. A webhook
   works with Slack, Teams or anything else without changing code.
-- **Trade-off:** the local inbox is a stand-in for a real channel.
+- **Trade-off:** the local inbox is a stand-in for a real channel. The alert text includes
+  the raw driver message (an internal container address), which is noisy but not secret;
+  the webhook URL itself is never printed.
+- **Measured:** `run-drop drop1 --inject-outage permanent` made 4 attempts with 5, 10 and
+  20 s waits. The flow failed after 41.7 s (48 s wall clock), and exactly one alert reached
+  the inbox; the CLI read it back and printed it. Tests assert one alert per failed run, and
+  that a failed delivery is logged without hiding the flow's own failure.
+- **Say it:** "Retries cover glitches and alerts cover the rest: with the database down for
+  good, four attempts failed over 42 seconds and exactly one alert landed in the inbox, or
+  in Slack with one environment variable."
 
 ### Snapshots as immutable manifests in Postgres (not DVC)
 - **Decision:** each drop creates a numbered snapshot: its sample list, near-duplicate
-  marks, code commit, rules version, embedding model, fingerprints of every input file
-  and a hash of its tags. Never modified after creation; exported as a JSON manifest.
+  marks and cut-off, code fingerprint and git commit, rules version, embedding model,
+  fingerprints of every input file and a hash of its tags. Never modified after creation;
+  exported as a JSON manifest.
 - **Why:** the dataset lives in Postgres rows, and DVC versions files, so DVC would
   version database dumps. Manifests with content hashes are the same idea as DVC or
   lakeFS, applied where the data actually lives. Week 4 trains on a named snapshot, so
   every result points back to its exact data.
 - **Trade-off:** our own code instead of a known tool; it records identifiers for code and
-  model, not copies of them.
+  model, not copies of them. Immutability holds because no code path updates a snapshot,
+  not because the database forbids it.
+- **Measured:** v1 = 5 scenes, 202 samples, 1,212 frames, 148 near-duplicate marks; v2 =
+  10 scenes, 404 samples, 2,424 frames, 163 marks. Saving v2 took 3.1 s: hashing the input
+  files and the 705 tag rows. The exported `v2.json` is 24 KB, holding tokens and hashes and
+  no images.
 - **Say it:** "DVC versions files; my dataset is rows in a database, so I versioned it as
-  immutable manifests with content hashes, and every model run names its snapshot."
+  immutable manifests with content hashes. v2 is 404 samples and 705 tag rows described by
+  a 24 KB manifest, and every model run names its snapshot."
 
 ### Verify by rebuilding, not by comparing stored values
-- **Decision:** `verify <version>` checks the code and rules version and the input
-  fingerprints, rebuilds the tags from the inputs and compares hashes, re-embeds a seeded
-  sample of frames within a stated tolerance, and re-marks near-duplicates.
+- **Decision:** `verify <version>` checks the code fingerprint, rules version, embedding
+  model and input fingerprints. It then rebuilds the tags from the inputs and compares
+  hashes, re-embeds a seeded sample of frames within a stated tolerance, and re-marks
+  near-duplicates with the snapshot's stored cut-off.
 - **Why:** a snapshot that cannot rebuild its own results is just a label.
+- **Code identity:** verify keys on a fingerprint of the source files that shape results,
+  not on the git commit. A README commit changes the commit, so it is only reported; a
+  changed tag rule changes the fingerprint, and verify refuses to claim a rebuild.
 - **Trade-off:** CLIP on CPU is not promised bit-identical across machines, so embeddings
-  are checked within a cosine tolerance on a sample, and the output says so; tags must
-  match exactly.
+  are checked within a cosine tolerance (≥ 0.999) on 20 seeded frames, bypassing the cache,
+  and the output says so; tags must match exactly.
+- **Measured:** `verify 2` gave tags rebuilt 705/705 identical, embeddings 20/20 within
+  tolerance, and near-duplicates re-marked 163/163 identical at cut-off 0.99, in 19 s. The
+  0.95 snapshots from 2026-12-13 also passed: 705/705, 20/20, 774/774. Tests make verify
+  fail when the code, rules, embedder, inputs or tags change.
+- **Say it:** "verify v2 rebuilds all 705 tag rows from the raw files and gets an identical
+  hash, re-embeds 20 frames without the cache, and refuses to claim anything if
+  result-affecting code changed."
 
 ### Near-duplicates marked, with a cut-off judged by eye
-- **Decision:** replace the provisional 0.95 with a cut-off from the owner's judging of
-  pairs across similarity bands; mark frames against the last kept frame, so a long
-  still stretch collapses to one kept frame. Marked, never deleted.
+- **Decision:** mark a frame when its CLIP cosine to the last kept frame of the same camera
+  is ≥ 0.99, so a long still stretch collapses to one kept frame. Marked, never deleted;
+  each snapshot stores its own cut-off. 0.99 replaces the provisional 0.95.
 - **Why:** the threshold decides what training data looks like, so it needs evidence, not
   a guess; keeping the rows means the cut-off can change later without re-ingesting.
+- **How:** 8 random consecutive pairs per similarity band, judged by the owner ("does B
+  show anything new?"). The rule was fixed in advance: the lowest band edge from which
+  every band has ≥ 90% "nothing new".
+- **Measured:** owner's "nothing new" share per band (can't-tell pairs left out):
+  0.90–0.93 2/7, 0.93–0.95 6/8, 0.95–0.97 7/8, 0.97–0.99 5/8, 0.99–1.00 7/8. **No band met
+  the rule**, so the owner chose the closest band, 0.99+ at 7/8 (88%). At 0.99, 163 of 2,424
+  frames are marked (7%), against 774 (32%) at 0.95. An AI model judged the same pairs blind
+  as a second judge. They agreed on 25/40 at first, because the owner had counted any
+  visible change as "something changed". The owner re-judged with the question "does B add
+  anything for training?", and agreement rose to 32/39; the owner's changes went both ways.
+- **Trade-off:** whole-image CLIP similarity is a weak near-duplicate signal: the shares do
+  not rise with similarity (5/8 at 0.97–0.99), and 8 pairs per band is a small sample. 0.99
+  is the conservative side: it keeps some frames that add little, rather than marking
+  frames that do add something.
+- **Say it:** "I fixed the rule before looking: the lowest band where 90% of pairs add
+  nothing. No band passed, so I chose 0.99, which was 7 of 8. I wrote down that CLIP
+  similarity is a weak duplicate signal instead of tuning to a nicer number."
 
 ### Content-addressed embedding cache
 - **Decision:** cache CLIP vectors by (hash of image bytes, model identity). `index`
@@ -456,7 +532,12 @@ New entries are added as the project grows.
   slow and every rerun wasteful. Keying on content and model means a changed image or a
   new model can never get a stale vector.
 - **Trade-off:** the first run on a new machine is still slow; `verify` bypasses the
-  cache so its embedding check stays real.
-- **Say it:** "Recomputation is the most expensive thing in the pipeline, so embeddings
-  are cached by content hash and model; a new model or a changed image can't hit a stale
-  entry."
+  cache so its embedding check stays real. Every image is still read once per run to
+  hash it.
+- **Measured:** filling the cache for all 2,424 frames took 3 min 0 s of CLIP on the CPU.
+  From the cache, drop 1's index task (1,212 frames, images read and hashed) took 18 s, and
+  the whole demo took 54–72 s. Every demo run printed "1,212 from cache, 0 computed" for
+  both drops.
+- **Say it:** "Recomputation is the most expensive thing in the pipeline: 3 minutes of CPU
+  for 2,424 frames. Embeddings are cached by content hash and model, so the demo runs in
+  about a minute, and a new model or a changed image can't hit a stale entry."

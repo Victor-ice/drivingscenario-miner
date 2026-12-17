@@ -12,11 +12,201 @@ driving data, so finding them is a search problem. This project ingests the
 serves text-to-scenario search over the results. It also tags every moment with driving
 situations (at an intersection, pedestrian in our path, cut-in, first in line at a stop
 line, ...) computed from the HD map, the car's own CAN bus signals and the 3D boxes, and
-reports how those situations are spread over the data.
+reports how those situations are spread over the data. New recordings go through an
+orchestrated pipeline with retries and alerts, and every dataset version is a snapshot that
+can rebuild its own results.
 
-> **Status: week 2 of 4.** Ingest, embeddings, search, rule-based scenario tags, a coverage
-> report and a Streamlit UI work. Pipeline orchestration and dataset versioning are next,
-> then a curated-vs-random training data comparison (see [Roadmap](#roadmap)).
+> **Status: week 3 of 4.** Ingest, embeddings, search, rule-based scenario tags, a coverage
+> report and a Streamlit UI (weeks 1–2); a Prefect pipeline over data drops with retries,
+> alerts, near-duplicate marking and verifiable dataset snapshots (week 3). Next: a
+> curated-vs-random training data comparison (see [Roadmap](#roadmap)).
+
+## Pipeline demo
+
+One command processes two drops of recordings through a Prefect flow (ingest → embed → tag →
+mark near-duplicates → snapshot), with a real database outage injected in the middle:
+
+```bash
+docker compose run --rm pipeline scenario-miner demo --inject-outage
+```
+
+Run it after the [Quick start](#quick-start)'s clone and download steps; Compose starts the
+database, the Prefect server, toxiproxy and the alert inbox itself. If the database already
+holds data, run `scenario-miner reset-demo --yes` first (it keeps the embedding cache).
+
+Real output on nuScenes mini (8-CPU laptop, no GPU; 72 s wall clock including container
+start, 54 s on a second run; Docker Compose's own container-status lines are left out):
+
+```
+running drop1 ...
+drop1: 5 new scenes, 1,212 frames
+  embeddings: 1,212 (1,212 from cache, 0 computed)
+  new tags: pedestrian_on_crosswalk +102, first_in_line +64, stopped +64, cyclist +49, at_intersection +46, pedestrian_in_path +24, turning_left +13, hard_braking +3, cut_in +2, ego_lane_change +1
+  near-duplicates marked: 148
+  snapshot v1 saved (code 213165d, rules-v2, ViT-B-32/laion2b_s34b_b79k)
+  dashboard: http://localhost:4200/runs/flow-run/ccd6f083-05e9-4efb-81a2-94931f0e86a4
+running drop2 ...
+  database route down for 12 s before index_new_frames (simulated outage)
+  attempt 1 failed: database unreachable (simulated outage) - retrying in 5 s
+  attempt 2 failed: database unreachable (simulated outage) - retrying in 10 s
+  database route back up (simulated outage over)
+  attempt 3 succeeded
+drop2: 5 new scenes, 1,212 frames
+  embeddings: 1,212 (1,212 from cache, 0 computed)
+  new tags: night +108, at_intersection +82, stopped +42, pedestrian_on_crosswalk +38, pedestrian_in_path +28, turning_left +20, turning_right +16, first_in_line +3
+  near-duplicates marked: 15
+  snapshot v2 saved (code 213165d, rules-v2, ViT-B-32/laion2b_s34b_b79k)
+  dashboard: http://localhost:4200/runs/flow-run/731d65a4-c091-429e-8cf6-1f0c69e58d5c
+running drop1 ...
+drop1: 0 new scenes, snapshot v2 unchanged
+```
+
+What you are seeing:
+
+- **Two data drops**, 5 scenes each. Each run only ingests, embeds and tags its own new
+  scenes; running drop 1 again at the end finds nothing to do.
+- **A real outage, and retries that work.** The pipeline reaches the database through a
+  toxiproxy proxy; `--inject-outage` switches it off for 12 s, so connections are really
+  refused. Attempts 1 and 2 fail, backoff waits 5 s and 10 s, attempt 3 succeeds. The
+  outage is deliberate (fault injection) and every line says "(simulated outage)".
+- **Embedding cache:** every vector came from the cache, which is why the run takes about a
+  minute instead of three more minutes of CLIP.
+- **Near-duplicates marked:** 148 + 15 = 163 frames that add nothing over the last kept
+  frame of the same camera are marked in the snapshot. They stay in the database; search
+  can hide them.
+- **Snapshots v1 and v2** each record the code fingerprint (`code 213165d`), rules version
+  and embedding model; `verify` (below) rebuilds v2's tags from the raw inputs.
+
+![Prefect dashboard: the drop 2 run, with two failed index attempts and then success](docs/img/prefect-dashboard.png)
+
+Dashboard screenshot: to be added. The Prefect dashboard is at http://localhost:4200; each
+summary above prints the link to its run.
+
+### Verify a snapshot
+
+```bash
+docker compose run --rm pipeline scenario-miner verify 2
+```
+
+```
+verifying snapshot v2 (drop drop2)
+git commit: 0e223e2dea60 (same as snapshot)
+code fingerprint: 213165dc36c1 matches
+rules version: rules-v2 matches
+embedder: ViT-B-32/laion2b_s34b_b79k matches
+inputs unchanged: metadata, maps, can_bus, cam_front
+tags rebuilt: 705/705 identical
+embeddings checked: 20/20 within tolerance (cosine >= 0.999)
+near-duplicates re-marked: 163/163 identical (cut-off 0.99)
+verify v2: OK
+```
+
+`verify` first checks that nothing that affects results has changed since the snapshot:
+
+- the **code fingerprint**: SHA-256 over the source files that shape results (ingest, map
+  and CAN readers, geometry, tag rules, near-duplicate marking, embedder);
+- the rules version and the embedding model;
+- SHA-256 fingerprints of the input files: metadata, maps, CAN files and front-camera images.
+
+The **git commit** is only reported: a README commit changes the commit but not the results,
+so it must not break `verify`. A changed tag rule changes the fingerprint, and `verify`
+refuses with "code changed since v2 — cannot claim a rebuild". Then it rebuilds every tag in
+memory from the raw inputs and compares hashes. It re-embeds 20 seeded frames with CLIP,
+bypassing the cache. Bit-identical results are not promised for CLIP on CPU across machines,
+so the tolerance is printed. Last, it re-marks near-duplicates with the snapshot's own
+stored cut-off.
+
+### Snapshots
+
+```
+$ docker compose run --rm pipeline scenario-miner snapshots
+version  drop   created (UTC)        scenes  frames  near-duplicates  code     git
+v1       drop1  2026-12-17 01:30:20  5       1,212   148              213165d  0e223e2
+v2       drop2  2026-12-17 01:30:58  10      2,424   163              213165d  0e223e2
+```
+
+Snapshot N holds every sample processed so far (drop 1 up to drop N), in Postgres tables that
+the code never updates. `scenario-miner export-snapshot 2` writes a readable manifest to
+`snapshots/v2.json`. The folder is git-ignored; the manifest holds tokens and hashes, no
+images. An excerpt:
+
+```
+{
+  "version": 2,
+  "created_at": "2026-12-17T01:30:58.594086+00:00",
+  "drop_name": "drop2",
+  "git_commit": "0e223e2dea609d3040a51af20a495235f599abf0",
+  "code_fingerprint": "213165dc36c17324c3168d0fd7bd0f62396ccf32194c69578030c4f7251097d5",
+  "rules_version": "rules-v2",
+  "embedder": "ViT-B-32/laion2b_s34b_b79k",
+  "near_dup_cutoff": 0.99,
+  "input_fingerprints": {
+    "maps": "618368873098a35aa3b2631bf47ab31b26ad09fbf0d001fa09f5cdaede2b242b",
+    "can_bus": "ac7eb7608c5281605ae59406626fcc5ca38545b87c2b52bb2135c8824bcfb214",
+    "metadata": "e12a76407d0b3747e0010523f3eb45f7c374a1d8c632d0102a572ac1e4adb616",
+    "cam_front": "35490607c0abd0c365541883ad82b1cd8ad2a06a6e4e08cbfa2707d77f864680"
+  },
+  "tags_hash": "966907bd3d1024c84b545ed17937e7caca0bb337f5cbf86878ff182e18735f76",
+  "counts": {
+    "tags": { "night": 108, "cut_in": 2, ... },
+    "frames": 2424, "scenes": 10, "samples": 404, "tag_rows": 705,
+    "embedded_frames": 2424, "near_duplicates": 163
+  },
+  "members": [ "00889f8a9549450aa2f32cf310a3e305", ... ],          (404 sample tokens)
+  "near_duplicates": [ "0247ec5fa603476a9c9f5b8da9a422ad", ... ]   (163 frame tokens)
+}
+```
+
+Week 4 trains on a named snapshot, so every result points back to its exact data.
+
+### The alert when retries run out
+
+```bash
+docker compose run --rm pipeline scenario-miner reset-demo --yes
+docker compose run --rm pipeline scenario-miner run-drop drop1 --inject-outage permanent
+docker compose run --rm pipeline scenario-miner demo --inject-outage
+```
+
+```
+running drop1 ...
+  database route down until this run ends (simulated outage)
+  attempt 1 failed: database unreachable (simulated outage) - retrying in 5 s
+  attempt 2 failed: database unreachable (simulated outage) - retrying in 10 s
+  attempt 3 failed: database unreachable (simulated outage) - retrying in 20 s
+  attempt 4 failed: database unreachable (simulated outage) - no retries left
+  database route back up (simulated outage over)
+drop1: run failed - database unreachable (simulated outage)
+  dashboard: http://localhost:4200/runs/flow-run/0b574255-1e2d-409f-8594-b868fab27502
+alert received: Pipeline failure: flow process_drop, task index_new_frames on drop1 failed after 4 attempts: database unreachable (simulated outage): connection failed: connection to server at "172.19.0.5", port 5433 failed: Connection refused. Run: http://localhost:4200/runs/flow-run/0b574255-1e2d-409f-8594-b868fab27502
+```
+
+When a task exhausts its retries, the flow's failure hook posts one alert to a webhook. By
+default that is the local `alert-inbox` service; set `ALERT_WEBHOOK_URL` to a Slack incoming
+webhook to post to Slack instead. The CLI reads the alert back from the inbox, so the line
+above is what the inbox received. A test proves it fires. Use this order because an outage is
+only injected into a drop that still has work to do. A drop already covered by a snapshot is
+a no-op, and the CLI says so: "no outage injected: drop1 is already covered by snapshot vN
+(run scenario-miner reset-demo --yes to start over)". The demo after the failed run finishes
+drop 1 normally (the failed run had ingested it but not embedded it), and prints the same
+output as above.
+
+### Notes on the demo
+
+- **Cache.** The first run on a fresh machine also embeds all 2,424 frames with CLIP; filling
+  the cache took 3 min 0 s on the same laptop. After that, vectors come from a cache keyed by the
+  SHA-256 of the image bytes plus the model name. The `embeddings:` line always says how
+  many vectors came from the cache and how many were computed. `reset-demo` empties the
+  dataset but keeps the cache.
+- **Drops are a simulated arrival of recordings.** nuScenes mini is one download; `drops.toml`
+  splits its 10 scenes, sorted by name, into two drops of 5. The sort happens to put all
+  three night scenes in drop 2 (hence `night +108` there); the split was not chosen for
+  effect.
+- **Why the last line says v2.** Running drop 1 twice in a row prints "0 new scenes,
+  snapshot v1 unchanged". In the demo, drop 1 is rerun after drop 2, and the latest
+  snapshot that covers it is v2 (which contains drops 1 and 2), so the truthful line says v2.
+  No new snapshot is made either way.
+- **Near-duplicate cut-off 0.99**, chosen by the owner after judging pairs by eye; no
+  similarity band met the planned 90% rule (see [Near-duplicates](#near-duplicates)).
 
 ## Architecture
 
@@ -32,6 +222,10 @@ CAM_FRONT images ───┘
 "bus" + at_intersection ──▶ one SQL query ──▶ FastAPI: /search, /scenarios, /coverage
                                                         ▲
                                      Streamlit UI ──────┘  (Search and Coverage pages)
+
+drops.toml ──▶ Prefect flow process_drop: ingest → index → tag → near-duplicates → snapshot
+                 each task: 3 retries, backoff 5 / 10 / 20 s; retries exhausted ──▶ alert webhook
+pipeline ──▶ toxiproxy ──▶ PostgreSQL     (the outage switch; api and ui connect directly)
 ```
 
 | Piece | Choice | Why |
@@ -43,7 +237,10 @@ CAM_FRONT images ───┘
 | Scenario tags | 14 short rules in Python, one row per (sample, tag) | Deterministic and explainable line by line; each row keeps the numbers that fired it |
 | API | FastAPI | Typed responses, OpenAPI docs at `/docs` |
 | UI | Streamlit | Search and Coverage pages; it calls only the API, never the database |
-| Runtime | Docker Compose | `db`, `api`, `ui` and an optional Jupyter `notebook` service |
+| Orchestration | Prefect 3 with its server and dashboard | Retries with backoff, failure hooks and run history built in; lighter than Airflow for one machine |
+| Dataset versions | Own snapshot tables in Postgres + JSON manifest | The dataset is rows, not files, so it is versioned where it lives (DVC would version dumps) |
+| Fault injection | toxiproxy between the pipeline and Postgres | A real refused connection, not an exception raised in our own code |
+| Runtime | Docker Compose | `db`, `api`, `ui`, `prefect-server`, `toxiproxy`, `alert-inbox`, the `pipeline` runner and an optional Jupyter `notebook` service |
 
 Ingest is idempotent, and `index` only embeds frames that have no vector yet. The reasoning
 behind each choice, with alternatives and trade-offs, is in
@@ -93,8 +290,8 @@ Requires Docker.
    Add `&tags=at_intersection` (repeatable) to keep only moments that carry those tags.
 
 5. Open the UI at http://localhost:8501: a Search page (text, camera and tag filters, image
-   grid) and a Coverage page (tag shares, tags per scene, co-occurrence, CAN coverage,
-   redundancy histogram).
+   grid, and a checkbox to hide near-duplicates) and a Coverage page (tag shares, tags per
+   scene, co-occurrence, CAN coverage, redundancy histogram).
 
 Optional: explore CLIP in Jupyter with `docker compose --profile notebook up notebook`, then
 open http://localhost:8888 and the
@@ -104,16 +301,18 @@ open http://localhost:8888 and the
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /search?q=&limit=&channel=&tags=` | Text-to-frame search, `limit` 1 to 50, optional camera filter, optional tag filters (all must match) |
-| `GET /scenarios?tags=&limit=&channel=` | Browse moments that carry all the given tags, no text query |
+| `GET /search?q=&limit=&channel=&tags=&hide_near_duplicates=` | Text-to-frame search, `limit` 1 to 50, optional camera filter, optional tag filters (all must match), optionally hiding frames marked as near-duplicates in the latest snapshot |
+| `GET /scenarios?tags=&limit=&channel=&hide_near_duplicates=` | Browse moments that carry all the given tags, no text query |
 | `GET /tags` | Every rule tag with its number of samples (0 if it never fired) |
-| `GET /coverage` | Coverage report: tag shares, per scene, co-occurrence, CAN coverage, redundancy quantiles and histogram |
+| `GET /coverage` | Coverage report: tag shares, per scene, co-occurrence, CAN coverage, redundancy quantiles and histogram, latest snapshot's near-duplicate count and cut-off |
 | `GET /frames/{token}/image` | The camera image for a hit |
 | `GET /stats` | Row counts and how many frames are indexed |
 | `GET /health` | Checks the database connection (503 if it is down) |
 
 CLI: `scenario-miner ingest`, `scenario-miner index [--reindex] [--batch-size N]`,
-`scenario-miner tag`, `scenario-miner serve`.
+`scenario-miner tag`, `scenario-miner serve`; for the pipeline, `run-drop <drop>
+[--inject-outage short|permanent]`, `demo [--inject-outage]`, `snapshots`, `verify <version>`,
+`export-snapshot <version>` and `reset-demo --yes`.
 
 ## Search quality
 
@@ -145,8 +344,8 @@ What this shows:
 - **Weather is confused with lighting.** "Rainy street" returned dark night roads and a
   grey day, none of them wet (0 / 5).
 - **The top 5 is often one scene.** Keyframes are 0.5 s apart, so neighbouring frames of
-  one scene look nearly identical and fill the list. Near-duplicate removal is on the week 3
-  roadmap.
+  one scene look nearly identical and fill the list. Week 3 marks near-duplicates, and
+  `hide_near_duplicates=true` (a checkbox in the UI) leaves them out of the results.
 
 Scores are cosine similarity, between about 0.22 and 0.34 here. They are low and close
 together, as is usual for CLIP, so read them as a ranking, not a confidence. The nuScenes
@@ -240,16 +439,52 @@ tags with no hits, `rain` and `congestion`, and draws the similarity histogram):
 - **CAN data covers all 404 samples**, so no CAN-based tag is missing for lack of signals.
 - **Neighbouring frames are very similar to CLIP:** over 2,364 pairs of consecutive
   keyframes from the same camera, the cosine similarity has median 0.933, 90th percentile
-  0.987 and 99th percentile 0.996, and 913 pairs (39%) are above 0.95. 0.95 is a provisional
-  cut-off read off this distribution; nobody has yet looked at pairs on either side of it to
-  check that it means "near-duplicate". Week 3 does that check when it builds near-duplicate
-  removal. The distribution fits the top 5 search hits often being one scene.
+  0.987 and 99th percentile 0.996, and 913 pairs (39%) are above 0.95. The coverage report
+  still counts pairs above 0.95 as a fixed reference line (week 2's provisional value), but
+  frames are **marked** as near-duplicates at **0.99**, the owner-judged cut-off (see
+  [Near-duplicates](#near-duplicates)); 170 pairs (7%) are at or above 0.99. The
+  distribution fits the top 5 search hits often being one scene.
 - **Tags are concentrated in a few scenes:** all 16 `turning_right` hits come from one car
   park (scene-0916), all `cut_in` and `hard_braking` hits from scene-0103, and 41 of the 67
   `first_in_line` hits from scene-0553. Ten scenes cannot show how common a situation is in
   general, only that the rules find it.
 - **Some tags overlap by construction:** every `first_in_line` sample is also `stopped`
   (67 / 67), and `night` (108 samples, 27%) comes from just three scenes.
+
+## Near-duplicates
+
+Consecutive keyframes (0.5 s apart) of one camera often show nothing new. The pipeline walks
+each scene and camera in time order and **marks** a frame as a near-duplicate when its CLIP
+cosine similarity to the **last kept** frame is at or above the cut-off, so a long still
+stretch collapses to one kept frame instead of chaining. Marked frames stay in the database;
+each snapshot stores its marks and its cut-off, and search can hide them. With the cut-off at
+0.99, 163 of 2,424 frames are marked (774 were marked at the old provisional 0.95).
+
+**How the cut-off was chosen.** `scripts/near_dup_sheets.py` drew 8 random consecutive pairs
+per similarity band as side-by-side images (kept local, like all nuScenes images). The owner
+judged each pair: does frame B show anything new compared with A? The rule set in advance:
+the cut-off is the lowest band edge from which every band has at least 90% "nothing new".
+
+| Similarity band | "Nothing new" (owner) |
+| --- | --- |
+| 0.90–0.93 | 2 / 7 (1 can't tell) |
+| 0.93–0.95 | 6 / 8 |
+| 0.95–0.97 | 7 / 8 |
+| 0.97–0.99 | 5 / 8 |
+| 0.99–1.00 | 7 / 8 |
+
+**No band met the 90% rule.** The owner chose the closest band, 0.99 and above, at 7 / 8
+(88%). This is recorded as the owner's choice, not as the rule's result. The honest finding
+is that whole-image CLIP similarity is a **weak near-duplicate signal**: the shares do not
+rise steadily with similarity (5 / 8 at 0.97–0.99, lower than 7 / 8 at 0.95–0.97). The
+likely reason is the one search showed in week 1: a small change, such as a pedestrian
+stepping out, barely moves a vector that describes the whole frame. Eight pairs per band is also a small sample, so each share is a rough estimate.
+
+An AI model judged the same 40 pairs blind as a second judge. On the first pass they agreed
+on 25 of 40: the owner had counted any visible change as "something changed", while the
+model asked whether B adds anything for training. The owner then re-judged every pair with
+the training question. Agreement rose to 32 of 39, and the owner's changes went in both
+directions. The table shows the owner's final answers.
 
 ## Tests
 
@@ -264,7 +499,12 @@ compose `db` service); there is no SQLite or in-memory vector stand-in. They bui
 synthetic dataset in the nuScenes table format and use a deterministic `HashEmbedder`, so
 they need neither the real data nor CLIP weights. CI
 ([workflow](.github/workflows/ci.yml)) runs lint and tests on every push with a
-`pgvector/pgvector:pg16` service container.
+`pgvector/pgvector:pg16` service container. A separate CI step runs the Prefect pipeline end
+to end on the synthetic data: two drops, a rerun that does nothing, an outage through a small
+in-process TCP forwarder (real refused connections, no toxiproxy needed) with two failed
+attempts and a recovery, and a run that exhausts its retries and sends exactly one alert to a
+local test receiver. `verify` is tested on the same synthetic data, including refusals when
+code, rules, inputs or tags change.
 
 ## Roadmap
 
@@ -272,8 +512,9 @@ they need neither the real data nor CLIP weights. CI
 - [x] **Week 2:** scenario taxonomy and 14 rule-based tags from HD map + CAN bus + 3D boxes,
   owner-judged precision, coverage and redundancy report, tag filters in search, Streamlit
   UI
-- [ ] **Week 3:** orchestrated pipeline (ingest → index → tag) with retries and alerts,
-  versioned dataset snapshots, near-duplicate removal
+- [x] **Week 3:** Prefect pipeline over data drops (ingest → index → tag → near-duplicates →
+  snapshot) with retries, fault injection and alerts; verifiable dataset snapshots;
+  embedding cache; near-duplicates marked at an owner-judged cut-off; pipeline in CI
 - [ ] **Week 4:** curated vs random training data at equal size, VLM tags measured against
   the rule tags, results write-up
 
