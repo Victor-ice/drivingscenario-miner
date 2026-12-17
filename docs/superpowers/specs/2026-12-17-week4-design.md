@@ -167,8 +167,13 @@ For each frame at time t, from CAN `vehicle_monitor` over the window t … t + 1
 3. **slow_down:** speed drops by at least 1.0 m/s over the window.
 4. **keep_going:** everything else.
 
-Frames with no CAN at t, or with a CAN gap longer than 0.5 s (`MAX_GAP_US`) anywhere in the window are dropped
-and counted per scene. There is no pose-based fallback: one label definition only. *Builder's calls:* window
+Frames with no CAN message within 0.5 s of t or of t + 1.5 s (`MAX_GAP_US`), or with a
+missing message in the window, are dropped and counted per scene. *Changed at the data
+check, before any training:* `vehicle_monitor` is 2 Hz with microsecond jitter, so about
+half of all consecutive gaps are 500,000–510,000 µs; a strict "gap > 0.5 s" rule dropped
+1,937 of 2,342 frames. A gap therefore means a missing message: consecutive messages more
+than 0.75 s apart (`MAX_MESSAGE_GAP_US`, 1.5× the period). Only about 250 gaps are real
+holes (> 0.9 s). There is no pose-based fallback: one label definition only. *Builder's calls:* window
 length, the 1.0 m/s drop, and the class order are checked on the real data before any
 training (class counts per scene printed and recorded), and then frozen. If a class has
 fewer than 30 frames in total, it is merged as documented (e.g. turn_left + turn_right
