@@ -123,6 +123,8 @@ services:
       PREFECT_UI_URL: http://localhost:4200  # links printed for the host's browser
       TOXIPROXY_URL: http://toxiproxy:8474
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://alert-inbox:8600/alert}  # or a Slack URL
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_UI_URL: http://localhost:5000  # links printed for the host's browser
     depends_on:
       db:
         condition: service_healthy
@@ -131,6 +133,8 @@ services:
       toxiproxy:
         condition: service_healthy
       alert-inbox:
+        condition: service_healthy
+      mlflow:
         condition: service_healthy
 
   # --- week 4: experiment tracking and model registry ------------------------------------------

@@ -24,6 +24,7 @@ dependencies = [
     "matplotlib",  # pandas' Styler.background_gradient on the Coverage page
     "httpx",
     "prefect==3.9.8",  # exact pin; the prefect-server image uses the same version
+    "threadpoolctl",  # fitting runs on one BLAS thread (bit-identical reruns)
     "scikit-learn==1.9.1",  # exact pin: reproducible numbers; 1.10 replaces C with alpha
     "mlflow==3.18.1",  # exact pin; the mlflow server image uses the same version
 ]
@@ -62,6 +63,7 @@ exclude = ["*.ipynb", "*.md"]
 markers = [
     "clip: needs real CLIP weights",
     "pipeline: runs the Prefect flow end to end (fixture data, injected outage)",
+    "training: runs the train-compare flow end to end (fixture data, sqlite MLflow)",
 ]
 addopts = "-m 'not clip'"
 filterwarnings = [

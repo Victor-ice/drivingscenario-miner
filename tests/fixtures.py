@@ -371,3 +371,12 @@ def add_front_sweeps(root: Path, per_scene: int = 8) -> list[str]:
     _write(table_dir / "sample_data.json", sample_data)
     _write(table_dir / "ego_pose.json", ego_poses)
     return tokens
+
+
+def add_training_can(root: Path) -> Path:
+    """CAN for the training-flow test: both scenes drive at 8 m/s and brake later on, so each
+    scene has both keep_going and slow_down frames and every fold trains on two classes.
+    Overwrites the files add_maps_and_can wrote (call it after that)."""
+    make_can_bus(root, SCENE_NAMES[0], FIRST_SAMPLE_US, seconds=5.0, speed_mps=8.0, decel_at=2.0)
+    make_can_bus(root, SCENE_NAMES[1], FIRST_SAMPLE_US, seconds=5.0, speed_mps=8.0, decel_at=1.6)
+    return root

@@ -456,6 +456,38 @@ def demo(
             raise typer.Exit(1)
 
 
+@app.command("train-compare")
+def train_compare_cmd(
+    budget: Annotated[int, typer.Option(help="Training frames per fit")] = 400,
+    seeds: Annotated[int, typer.Option(help="Number of repeats (seeds 0..n-1)")] = 20,
+    folds: Annotated[int, typer.Option(help="Scene folds")] = 5,
+) -> None:
+    """Curated vs random training subsets, the pre-registered experiment (Prefect flow + MLflow)."""
+    from scenario_miner.tracking import TrackingUnavailable, check_reachable
+    from scenario_miner.training_flow import render_report, train_compare
+
+    settings = get_settings()
+    try:  # before any work: not after hundreds of fits
+        check_reachable(settings.mlflow_tracking_uri)
+    except TrackingUnavailable as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    engine = make_engine(settings.database_url)
+    try:
+        init_db(engine)
+    finally:
+        engine.dispose()
+    typer.echo("scenario-miner train-compare")
+    with _live_run_output():
+        state = train_compare(budget=budget, seeds=seeds, n_folds=folds, return_state=True)
+    if not state.is_completed():
+        reason = _failure_reason(state.result(raise_on_failure=False))
+        typer.echo(f"error: train-compare failed - {reason}", err=True)
+        raise typer.Exit(1)
+    for line in render_report(state.result(), settings.mlflow_ui_url):
+        typer.echo(line)
+
+
 def _version(value: str) -> int:
     match = re.fullmatch(r"v?(\d+)", value.strip())
     if not match:
