@@ -82,10 +82,13 @@ What you are seeing:
   and embedding model; `verify` (below) rebuilds v2's tags and checks them against the
   snapshot.
 
-![Prefect dashboard: the drop 2 run, with two failed index attempts and then success](docs/img/prefect-dashboard.png)
+![Prefect dashboard: the drop 2 run with the injected outage, all five steps completed](docs/img/prefect-dashboard.png)
 
-Dashboard screenshot: to be added. The Prefect dashboard is at http://localhost:4200; each
-summary above prints the link to its run.
+The drop 2 run in the Prefect dashboard (http://localhost:4200; each summary above prints
+the link to its run). The long `index_new_frames` bar is the outage: Prefect draws all
+attempts of a step as one bar, and that step ran 3 times (two failed, the third
+succeeded) before the other steps ran. The attempts are listed under the run's **Task
+Runs** and **Logs** tabs.
 
 ### Verify a snapshot
 
