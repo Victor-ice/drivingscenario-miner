@@ -563,3 +563,97 @@ which had already ingested drop 1.
 - **Say it:** "Recomputation is the most expensive thing in the pipeline: 3 minutes of CPU
   for 2,424 frames. Embeddings are cached by content hash and model, so the demo runs in
   about a minute, and a new model or a changed image can't hit a stale entry."
+
+## Training data and VLM tags (week 4, decided; measurements added once they are run)
+
+Week 4 links scenarios to model performance (Data Analyst posting) and ties every model to
+the exact data it was trained on (MLOps posting).
+
+### MLflow for experiment tracking and the model registry
+- **Decision:** an MLflow server in Docker Compose (http://localhost:5000). Every training
+  fit is a run that records the snapshot version, dataset fingerprint, code fingerprint,
+  label version, selection method, seed and fold. The final model is registered as
+  `next-move` with the snapshot version in its tags.
+- **Why, over results as files only:** files would work, but nothing in them answers
+  "which data trained this model?" without opening them by hand, and they cover none of
+  the posting's "experiment tracking / model registry" line, the one part of the MLOps
+  posting only week 4 can show.
+- **Why, over a hosted tracker (Weights & Biases, ClearML cloud):** it needs an outside
+  account, sends data off the machine, and the README links break if the account lapses.
+  That conflicts with the project's local-only rule and with "anyone can rebuild this".
+- **Trade-off:** one more service and web page to keep running. Accepted, because that
+  page is what an interviewer clicks.
+- **Say it:** "Every model in the registry carries the snapshot version and a fingerprint
+  of its training frames, so 'which data trained this?' is one click, and the snapshot can
+  be verified independently."
+
+### The model predicts the car's next move, labelled from the CAN bus
+- **Decision:** from one front-camera picture (its CLIP vector) plus the car's current
+  speed and turn rate, predict what the car does in the next 1.5 s: keep going, slow
+  down, stop, turn left or turn right. A "state only" model without the picture is
+  reported next to it.
+- **Why:** labels come from the CAN bus for free, so the ~1,900 unlabelled sweep frames can
+  be used. That makes the training pool about 4× the budget, so the choice of frames
+  actually matters. It is also the camera-only, end-to-end driving idea MotifDrive builds.
+- **Alternative rejected:** predicting the scenario tags. Only 404 frames, and the model
+  would learn the rules' known mistakes (e.g. at_intersection judged 1/10).
+- **Why speed and turn rate as input (owner's decision):** a still picture can't show how
+  fast the car is going, so a picture-only model would sit near chance and the
+  curated-vs-random comparison would mostly measure noise. End-to-end driving models
+  get the vehicle's own state as input too.
+- **Trade-off:** current speed alone already predicts a lot (a stopped car tends to stay
+  stopped). The state-only baseline shows exactly how much the picture adds, so this
+  can't hide behind one number.
+- **Say it:** "The picture alone can't show speed, so I gave the model the car's state,
+  as real planners get, and reported a state-only baseline so you can see what the
+  camera adds." 
+
+### The comparison is fixed before any result is seen
+- **Decision:** model (logistic regression on CLIP vectors, C = 1.0), metric (balanced
+  accuracy), budget (400 frames), folds (5 × 2 scenes), repeats (20 seeds), the curation
+  rule and the interpretation rule ("interval includes 0 → no measurable difference") are
+  written in the design before training.
+- **Why:** with 10 scenes, small choices can flip the result. Fixing them first is what
+  separates an experiment from a search for a nice number. The owner decided an honest
+  null result counts as success if explained well.
+- **Trade-off:** if a fixed choice turns out poor, the result stays as measured; any later
+  change is reported alongside the original.
+- **Say it:** "I pre-registered the comparison: metric, budget, folds and the curation
+  rule were in the design doc before the first fit, so the result can't have been tuned."
+
+### Curated = near-duplicates dropped, moves balanced, rare scenarios preferred
+- **Decision:** curated subsets drop near-duplicates (week 3 rule, cut-off 0.99), take an
+  equal share of each next move, and within a move prefer frames with rarer scenario tags.
+  Random subsets are uniform. Both use the same budget, seed and fold.
+- **Why:** these are the three things a curation team does: remove redundancy, balance
+  behaviours, and over-sample rare situations.
+- **Trade-off:** balancing uses the labels, which real curation often can't. Here labels
+  come free from the CAN bus, so it is realistic for this task.
+
+### Scene-level folds and paired differences
+- **Decision:** train and test never share a scene; curated and random are compared on the
+  same seed and fold, and the difference gets a 95% bootstrap interval.
+- **Why:** frames from one scene look alike, so a random frame split would leak and
+  inflate both scores. Pairing removes fold-to-fold noise from the comparison.
+
+### A local open VLM on the GPU, not an API
+- **Decision:** a small open vision-language model, pinned to an exact revision, runs in its
+  own GPU-only Docker service on the GTX 1650 Ti (4 GB).
+- **Why, over the Claude API:** free, no pictures leave the machine, and a pinned revision
+  gives the same answers on a rerun. A hosted model can change under you. The API would
+  give stronger answers; the write-up says so.
+- **Why, over the CPU:** hours instead of minutes for 404 pictures.
+- **Trade-off:** a model that fits in 4 GB is weak, and the separate CUDA image adds setup.
+  The main image and CI stay CPU-only and fast.
+- **Say it:** "I served a VLM on a 4 GB laptop GPU in its own container, pinned to a model
+  revision, and measured it against human judgements instead of trusting it."
+
+### VLM answers are measured, not trusted
+- **Decision:** VLM answers are stored as tags with their own source and version, and
+  compared (1) with the owner's week 2 judgements and (2) on about 40 pictures where VLM
+  and rules disagree, judged by the owner with a blind second judge.
+- **Why:** the week 2 judgements only cover cases where the rules fired, so they show
+  precision but not misses. Judging the disagreements shows what each method gets right
+  that the other misses, at the cost of 40 pictures instead of all 404.
+- **Trade-off:** disagreements are a biased sample; they compare the methods where they
+  differ, not their overall accuracy. The write-up says so.
