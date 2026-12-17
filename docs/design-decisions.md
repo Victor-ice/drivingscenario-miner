@@ -110,8 +110,9 @@ New entries are added as the project grows.
   and an action loses to the objects in the picture.
 - **Also:** the top 5 is often one scene, because keyframes 0.5 s apart look nearly
   identical.
-- **What it motivates:** week 2 tags from 3D boxes and ego motion; week 3 near-duplicate
-  marking (with a search option to hide them).
+- **What it motivates:** week 2 tags from 3D boxes and ego motion. Week 3's near-duplicate
+  marking does not fix the one-scene top 5: at 0.99 it collapses long standstills and marks
+  only 6 of 404 front-camera frames. That needs per-scene diversity in ranking (future work).
 - **Say it:** "CLIP is good at scene-level retrieval and weak on exactly the small long-tail
   objects AV teams care about, which is why I add structured tags from the 3D labels."
 
@@ -380,7 +381,8 @@ New entries are added as the project grows.
 
 Measured on the owner's laptop (8 CPUs, no GPU) on 2026-12-17, with `reset-demo --yes`
 followed by `demo --inject-outage`: 72 s wall clock for the whole demo including container
-start (54 s on a second run), with every embedding from the cache.
+start (54 s on a later run that followed the permanent-outage alert run, which had already
+ingested drop 1), with every embedding from the cache.
 
 ### Data drops instead of one static dataset
 - **Decision:** split nuScenes mini into two drops (scenes sorted by name, 5 + 5) and
@@ -453,11 +455,12 @@ start (54 s on a second run), with every embedding from the cache.
   the raw driver message (an internal container address), which is noisy but not secret;
   the webhook URL itself is never printed.
 - **Measured:** `run-drop drop1 --inject-outage permanent` made 4 attempts with 5, 10 and
-  20 s waits. The flow failed after 41.7 s (48 s wall clock), and exactly one alert reached
+  20 s waits. On the timed run the flow failed after 41.4 s of Prefect run time (48.4 s wall
+clock), and exactly one alert reached
   the inbox; the CLI read it back and printed it. Tests assert one alert per failed run, and
   that a failed delivery is logged without hiding the flow's own failure.
 - **Say it:** "Retries cover glitches and alerts cover the rest: with the database down for
-  good, four attempts failed over 42 seconds and exactly one alert landed in the inbox, or
+  good, four attempts failed over 41 seconds and exactly one alert landed in the inbox, or
   in Slack with one environment variable."
 
 ### Snapshots as immutable manifests in Postgres (not DVC)
@@ -473,9 +476,8 @@ start (54 s on a second run), with every embedding from the cache.
   model, not copies of them. Immutability holds because no code path updates a snapshot,
   not because the database forbids it.
 - **Measured:** v1 = 5 scenes, 202 samples, 1,212 frames, 148 near-duplicate marks; v2 =
-  10 scenes, 404 samples, 2,424 frames, 163 marks. Saving v2 took 3.1 s: hashing the input
-  files and the 705 tag rows. The exported `v2.json` is 24 KB, holding tokens and hashes and
-  no images.
+  10 scenes, 404 samples, 2,424 frames, 163 marks. The exported `v2.json` is 24 KB,
+  holding tokens and hashes and no images.
 - **Say it:** "DVC versions files; my dataset is rows in a database, so I versioned it as
   immutable manifests with content hashes. v2 is 404 samples and 705 tag rows described by
   a 24 KB manifest, and every model run names its snapshot."
@@ -515,11 +517,19 @@ start (54 s on a second run), with every embedding from the cache.
   frames are marked (7%), against 774 (32%) at 0.95. An AI model judged the same pairs blind
   as a second judge. They agreed on 25/40 at first, because the owner had counted any
   visible change as "something changed". The owner re-judged with the question "does B add
-  anything for training?", and agreement rose to 32/39; the owner's changes went both ways.
+  anything for training?". Most changes moved to the model's answer, but at least 4 pairs
+  that both had called "something changed" became "nothing new" for the owner only.
+  Agreement went from 25/40 to 32/39.
+- **What 0.99 marks:** long standstills only. All 163 marks come from three stops:
+  scene-0553 108, scene-0757 40, scene-1100 15. Most are side and rear cameras; only 6 of
+  404 front-camera frames are marked. Drop 2's 15 come only from scene-1100's night stop:
+  the median consecutive cosine while stopped is 0.974 there against 0.989 in scene-0553,
+  so fewer pairs reach 0.99.
 - **Trade-off:** whole-image CLIP similarity is a weak near-duplicate signal: the shares do
   not rise with similarity (5/8 at 0.97–0.99), and 8 pairs per band is a small sample. 0.99
   is the conservative side: it keeps some frames that add little, rather than marking
-  frames that do add something.
+  frames that do add something. It thins out standstills but does not stop one scene from
+  filling a search top 5; that needs per-scene result diversity (future work).
 - **Say it:** "I fixed the rule before looking: the lowest band where 90% of pairs add
   nothing. No band passed, so I chose 0.99, which was 7 of 8. I wrote down that CLIP
   similarity is a weak duplicate signal instead of tuning to a nicer number."

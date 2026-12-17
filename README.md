@@ -35,7 +35,8 @@ database, the Prefect server, toxiproxy and the alert inbox itself. If the datab
 holds data, run `scenario-miner reset-demo --yes` first (it keeps the embedding cache).
 
 Real output on nuScenes mini (8-CPU laptop, no GPU; 72 s wall clock including container
-start, 54 s on a second run; Docker Compose's own container-status lines are left out):
+start; 54 s on a later run that followed the alert demo below; Docker Compose's own
+container-status lines are left out):
 
 ```
 running drop1 ...
@@ -71,9 +72,10 @@ What you are seeing:
   outage is deliberate (fault injection) and every line says "(simulated outage)".
 - **Embedding cache:** every vector came from the cache, which is why the run takes about a
   minute instead of three more minutes of CLIP.
-- **Near-duplicates marked:** 148 + 15 = 163 frames that add nothing over the last kept
-  frame of the same camera are marked in the snapshot. They stay in the database; search
-  can hide them.
+- **Near-duplicates marked:** 148 + 15 = 163 frames that are near-identical (cosine ≥ 0.99)
+  to the last kept frame of the same camera are marked in the snapshot; they stay in the
+  database. Drop 2 has only 15 because its one long stop is at night, where frames are
+  noisier (see [Near-duplicates](#near-duplicates)).
 - **Snapshots v1 and v2** each record the code fingerprint (`code 213165d`), rules version
   and embedding model; `verify` (below) rebuilds v2's tags from the raw inputs.
 
@@ -202,9 +204,10 @@ output as above.
   three night scenes in drop 2 (hence `night +108` there); the split was not chosen for
   effect.
 - **Why the last line says v2.** Running drop 1 twice in a row prints "0 new scenes,
-  snapshot v1 unchanged". In the demo, drop 1 is rerun after drop 2, and the latest
-  snapshot that covers it is v2 (which contains drops 1 and 2), so the truthful line says v2.
-  No new snapshot is made either way.
+  snapshot v1 unchanged"; the CLI tests pin that line, but it is not part of the recorded
+  run. In the demo, drop 1 is rerun after drop 2, and the latest snapshot that covers it is
+  v2 (which contains drops 1 and 2), so the truthful line says v2. No new snapshot is made
+  either way.
 - **Near-duplicate cut-off 0.99**, chosen by the owner after judging pairs by eye; no
   similarity band met the planned 90% rule (see [Near-duplicates](#near-duplicates)).
 
@@ -344,8 +347,10 @@ What this shows:
 - **Weather is confused with lighting.** "Rainy street" returned dark night roads and a
   grey day, none of them wet (0 / 5).
 - **The top 5 is often one scene.** Keyframes are 0.5 s apart, so neighbouring frames of
-  one scene look nearly identical and fill the list. Week 3 marks near-duplicates, and
-  `hide_near_duplicates=true` (a checkbox in the UI) leaves them out of the results.
+  one scene look similar and fill the list. Week 3's near-duplicate marking does **not** fix
+  this: at the 0.99 cut-off it only collapses long standstills, and only 6 of 404 front-camera
+  frames are marked. A one-scene top 5 needs per-scene diversity in the ranking, which is
+  future work.
 
 Scores are cosine similarity, between about 0.22 and 0.34 here. They are low and close
 together, as is usual for CLIP, so read them as a ranking, not a confidence. The nuScenes
@@ -457,8 +462,17 @@ Consecutive keyframes (0.5 s apart) of one camera often show nothing new. The pi
 each scene and camera in time order and **marks** a frame as a near-duplicate when its CLIP
 cosine similarity to the **last kept** frame is at or above the cut-off, so a long still
 stretch collapses to one kept frame instead of chaining. Marked frames stay in the database;
-each snapshot stores its marks and its cut-off, and search can hide them. With the cut-off at
-0.99, 163 of 2,424 frames are marked (774 were marked at the old provisional 0.95).
+each snapshot stores its marks and its cut-off, and search can hide them
+(`hide_near_duplicates=true`, a checkbox in the UI). With the cut-off at 0.99, 163 of 2,424
+frames are marked (774 were marked at the old provisional 0.95).
+
+**What 0.99 actually marks: long standstills.** All 163 marks come from three scenes where
+the car stands still: scene-0553 (108), scene-0757 (40) and scene-1100 (15). They are mostly
+side and rear cameras; only 6 are front-camera frames. Drop 2's only long stop is
+scene-1100, at night. Night frames are noisier: while stopped, the median cosine between
+consecutive frames there is 0.974, against 0.989 in scene-0553, so fewer pairs reach 0.99.
+Hiding near-duplicates therefore thins out standstills; it does not stop one scene from
+filling the top 5 of a search, which needs per-scene result diversity (future work).
 
 **How the cut-off was chosen.** `scripts/near_dup_sheets.py` drew 8 random consecutive pairs
 per similarity band as side-by-side images (kept local, like all nuScenes images). The owner
@@ -478,13 +492,16 @@ the cut-off is the lowest band edge from which every band has at least 90% "noth
 is that whole-image CLIP similarity is a **weak near-duplicate signal**: the shares do not
 rise steadily with similarity (5 / 8 at 0.97–0.99, lower than 7 / 8 at 0.95–0.97). The
 likely reason is the one search showed in week 1: a small change, such as a pedestrian
-stepping out, barely moves a vector that describes the whole frame. Eight pairs per band is also a small sample, so each share is a rough estimate.
+stepping out, barely moves a vector that describes the whole frame. Eight pairs per band is
+also a small sample, so each share is a rough estimate.
 
 An AI model judged the same 40 pairs blind as a second judge. On the first pass they agreed
 on 25 of 40: the owner had counted any visible change as "something changed", while the
 model asked whether B adds anything for training. The owner then re-judged every pair with
-the training question. Agreement rose to 32 of 39, and the owner's changes went in both
-directions. The table shows the owner's final answers.
+the training question. Most of the owner's changes moved to the model's answer, but not all:
+at least 4 pairs that both had first called "something changed" became "nothing new" for
+the owner while the model kept "something changed". Agreement went from 25 of 40 to 32 of 39.
+The table shows the owner's final answers.
 
 ## Tests
 
