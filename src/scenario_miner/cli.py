@@ -510,6 +510,67 @@ def vlm_tag_cmd(
     )
 
 
+@app.command("vlm-report")
+def vlm_report_cmd(
+    version: Annotated[
+        str | None, typer.Option(help="VLM version (default: built from the settings)")
+    ] = None,
+    judging: Annotated[
+        Path, typer.Option(help="The owner's judging of VLM/rule disagreements")
+    ] = Path(".superpowers/vlm-check/judging.md"),
+    week2_judging: Annotated[
+        Path, typer.Option(help="The owner's week 2 judgements of rule hits")
+    ] = Path(".superpowers/tag-check/judging.md"),
+) -> None:
+    """Report the VLM's tags against the owner's judgements and against the rules."""
+    from scenario_miner import vlm_report as r
+    from scenario_miner.vlm import VISUAL_TAGS
+
+    settings = get_settings()
+    version = version or r.default_version(settings)
+    engine = _engine(settings)
+    n_pictures = r.picture_count(engine, version)
+    if not n_pictures:
+        typer.echo(f"error: no usable VLM answers for version {version}", err=True)
+        raise typer.Exit(1)
+    model, revision, phash = r.split_version(version)
+    typer.echo(f"model {model}@{revision} · prompt {phash} · {n_pictures} front pictures")
+    if week2_judging.exists():
+        excluded: dict[str, int] = {}
+        agree = r.agreement_with_owner(engine, version, r.parse_judging(week2_judging), excluded)
+        parts = [f"{t} {agree[t][0]}/{agree[t][1]}" for t in VISUAL_TAGS if t in agree]
+        typer.echo("agreement with owner on judged rule hits: " + " · ".join(parts))
+        if excluded:
+            typer.echo(
+                "  not counted (no usable VLM answer): "
+                + ", ".join(f"{t} {n}" for t, n in excluded.items())
+            )
+    else:
+        typer.echo(f"agreement with owner: no judging file at {week2_judging}")
+    overall = r.overall_agreement(engine, version)
+    typer.echo(
+        "VLM and rules say the same on: "
+        + " · ".join(f"{t} {a}/{n}" for t, (a, n) in overall.items())
+    )
+    typer.echo(
+        f"pictures x tags where VLM and rules disagree: {len(r.disagreements(engine, version))}"
+    )
+    key_path = judging.with_name("key.json")
+    if judging.exists() and key_path.exists():
+        n, rules_right, vlm_right = r.score_disagreements(
+            r.load_key(key_path), r.parse_judging(judging)
+        )
+        if n:
+            typer.echo(
+                "where VLM and rules disagree (owner-judged): "
+                f"rules right {rules_right}/{n} · VLM right {vlm_right}/{n}"
+            )
+        else:
+            typer.echo("where VLM and rules disagree: not judged yet")
+    else:
+        typer.echo("where VLM and rules disagree: no judging file yet")
+
+
 def _version(value: str) -> int:
     match = re.fullmatch(r"v?(\d+)", value.strip())
     if not match:
