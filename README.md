@@ -375,6 +375,13 @@ There are no intervals, so differences between columns are descriptive only.
 - **Motion tags** (stopped, turning_*) partly coincide with the labels by construction.
 - **Labels** come from a 2 Hz CAN signal over 1.5 s, and left and right turns are merged.
 
+![MLflow parent run of train-compare: the recorded metrics (random 0.602, curated 0.580, state only 0.612, difference -0.022 with interval -0.039 to -0.006) and the start of the lineage tags](docs/img/mlflow-metrics.png)
+
+![The same run's parameters (budget 400, 5 folds, seeds 0-19, cut-off 0.99, logistic regression C=1.0, final method random, seed 0, 400 frames), lineage tags (label version, code and training-code fingerprints, git commit, embedder) and the registered model next-move v1](docs/img/mlflow-params-tags.png)
+
+*The `train-compare` parent run in MLflow: its metrics (top) and its parameters, lineage tags
+and registered model (bottom).*
+
 **MLflow.** The experiment `curated-vs-random` holds one parent run per `train-compare` call
 with 1,000 child runs: 100 fits each for random, curated and state only, the three
 ablations, and random and curated at C = 0.1 and C = 10. Each child run logs `method`,
