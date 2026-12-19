@@ -209,6 +209,35 @@ def test_reset_demo_requires_yes_and_keeps_cache(engine, snapshot_env):
     assert f"kept: embedding_cache ({cache:,} cached embeddings)" in done.output
 
 
+def test_reset_demo_after_vlm_tag_clears_vlm_answers(engine, snapshot_env):
+    """vlm_answers points at samples: reset-demo must empty it first, and say what that costs."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO vlm_answers (sample_token, version, raw, answers, ok) "
+                "SELECT token, 'model@12345678+pabcdef12', '{}', NULL, false "
+                "FROM samples ORDER BY token LIMIT 1"
+            )
+        )
+    assert count(engine, "vlm_answers") == 1
+    cache = count(engine, "embedding_cache")
+
+    dry = invoke("reset-demo")
+    assert dry.exit_code == 1
+    assert "vlm_answers: 1" in dry.output
+    assert "about 2 hours" in dry.output
+    assert count(engine, "vlm_answers") == 1
+
+    done = invoke("reset-demo", "--yes")
+    assert done.exit_code == 0, done.output
+    assert count(engine, "vlm_answers") == 0
+    assert count(engine, "samples") == 0
+    assert count(engine, "embedding_cache") == cache
+
+    help_text = invoke("reset-demo", "--help").output
+    assert "VLM answers" in help_text and "embedding cache" in help_text
+
+
 # --- snapshots / verify / export --------------------------------------------------------------
 
 

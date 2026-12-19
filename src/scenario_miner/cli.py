@@ -664,6 +664,8 @@ def export_snapshot(
 
 
 # Children before parents (foreign keys); embedding_cache is kept on purpose.
+# training_frames has no foreign key and is kept (its embeddings, like the cache); train-compare
+# reads only the latest snapshot's scenes from it.
 RESET_TABLES = (
     "snapshot_near_duplicates",
     "snapshot_members",
@@ -674,16 +676,19 @@ RESET_TABLES = (
     "ego_states",
     "annotations",
     "frames",
+    "vlm_answers",  # points at samples
     "samples",
     "scenes",
 )
+VLM_COST = "vlm_answers holds the VLM's answers: rerunning `vlm-tag` takes about 2 hours on the GPU"
 
 
 @app.command("reset-demo")
 def reset_demo(
     yes: Annotated[bool, typer.Option("--yes", help="Really delete")] = False,
 ) -> None:
-    """Empty the ingested data, tags and snapshots for a fresh demo; keeps the embedding cache."""
+    """Empty the ingested data, tags, VLM answers and snapshots for a fresh demo; keeps the
+    embedding cache. Rerunning the VLM afterwards takes about 2 hours on the GPU."""
     engine = _engine(get_settings())
     with engine.connect() as conn:
         counts = {t: conn.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in RESET_TABLES}
@@ -693,6 +698,7 @@ def reset_demo(
         for table, n in counts.items():
             typer.echo(f"  {table}: {n:,}")
         typer.echo(f"kept: embedding_cache ({cached:,} cached embeddings)")
+        typer.echo(f"note: {VLM_COST}")
         typer.echo("nothing deleted; run `scenario-miner reset-demo --yes` to delete")
         raise typer.Exit(1)
     with engine.begin() as conn:
