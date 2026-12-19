@@ -41,6 +41,7 @@ MAX_ITER = 5000
 BOOTSTRAP_RESAMPLES = 10_000
 BOOTSTRAP_SEED = 0
 PER_TAG_FLOOR = 30  # distinct tagged test frames across all folds
+FINAL_SEED = 0  # the final model's subset: seed 0 of the same selection as in the comparison
 
 RANDOM, CURATED, STATE_ONLY = "random", "curated", "state_only"
 # each is the curated rule with one step switched off (selection.curated_subset flags)
@@ -598,14 +599,15 @@ def train_final_model(
     method: str,
     budget: int,
     cutoff: float,
-    seed: int = 0,
-) -> tuple[Pipeline, int]:
-    """(model, n_train): the method's subset of all scenes (same selection as in the
-    comparison, random at curated's size), picture + state, C = 1.0, and its frame count."""
+    seed: int = FINAL_SEED,
+) -> tuple[Pipeline, list[PoolFrame]]:
+    """(model, subset): the method's subset of all scenes (same selection as in the
+    comparison, random at curated's size), picture + state, C = 1.0, and the frames it was
+    trained on (so the run can record exactly which ones)."""
     if method not in (RANDOM, CURATED):
         raise ValueError(f"final method must be {RANDOM!r} or {CURATED!r}, not {method!r}")
     random, curated = paired_subsets(list(pool), budget, seed, cutoff)
     subset = curated if method == CURATED else random
     if len({f.label for f in subset}) < 2:
         raise ValueError(SKIP_ONE_CLASS)
-    return _fit(subset, state, use_picture=True, C=C_PRIMARY), len(subset)
+    return _fit(subset, state, use_picture=True, C=C_PRIMARY), subset

@@ -8,6 +8,7 @@ from sqlalchemy import text
 from scenario_miner.experiment import (
     ABLATION_METHODS,
     BOOTSTRAP_RESAMPLES,
+    FINAL_SEED,
     NO_DIFFERENCE,
     PER_TAG_FLOOR,
     TIE_REASON,
@@ -27,7 +28,7 @@ from scenario_miner.experiment import (
     train_final_model,
 )
 from scenario_miner.labels import LABEL_VERSION
-from scenario_miner.selection import PoolFrame
+from scenario_miner.selection import PoolFrame, paired_subsets
 
 CUTOFF = 0.99
 CLASSES = ("keep_going", "slow_down", "stop", "turn")
@@ -326,13 +327,19 @@ def test_ablation_and_sensitivity_deterministic_and_labelled(pool, primary):
 
 def test_train_final_model_on_all_scenes(pool):
     frames, state = pool
-    model, n_train = train_final_model(frames, state, "curated", budget=40, cutoff=CUTOFF, seed=0)
-    again, n_again = train_final_model(frames, state, "curated", budget=40, cutoff=CUTOFF, seed=0)
+    model, subset = train_final_model(frames, state, "curated", budget=40, cutoff=CUTOFF, seed=0)
+    again, subset_again = train_final_model(frames, state, "curated", budget=40, cutoff=CUTOFF)
     x = np.array([[*f.vector, *state[f.token]] for f in frames[:20]])
     np.testing.assert_array_equal(model.predict_proba(x), again.predict_proba(x))
     assert set(model.classes_) == set(CLASSES)
     assert model.named_steps["model"].C == 1.0
-    assert n_train == n_again and 0 < n_train <= 40
+    assert FINAL_SEED == 0  # the default seed is the one the flow logs
+    assert subset == subset_again and 0 < len(subset) <= 40
+    # the returned frames are exactly the method's subset in the comparison's selection
+    random, curated = paired_subsets(frames, 40, FINAL_SEED, CUTOFF)
+    assert subset == curated
+    _, random_subset = train_final_model(frames, state, "random", budget=40, cutoff=CUTOFF)
+    assert random_subset == random
     with pytest.raises(ValueError):
         train_final_model(frames, state, "state_only", budget=40, cutoff=CUTOFF)
 

@@ -1,13 +1,16 @@
 """MLflow tracking for the week 4 experiment: one parent run per train-compare invocation, one
 child run per fit, and the final model registered as `next-move`.
 
-Child runs carry five params and two metrics, no prediction lists and no model files. Each run
-is written with one batched call (params, metrics and tags together) instead of one HTTP round
-trip per value.
+Child runs carry five params, two metrics and the parent's lineage tags (snapshot version,
+fingerprints, label version, ...), no prediction lists and no model files. Each run is written
+with one batched call (params, metrics and tags together) instead of one HTTP round trip per
+value.
 """
 
+import hashlib
 import os
 import time
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -30,6 +33,30 @@ os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "10")
 
 EXPERIMENT = "curated-vs-random"  # pre-registered experiment name
 MODEL_NAME = "next-move"  # pre-registered registered-model name
+
+# The week 4 code that turns the snapshot's frames into labels, subsets and the model. Week 3's
+# code_fingerprint (snapshots.CODE_FILES) covers only the dataset code; this one is logged next
+# to it. Separate on purpose: adding these files to CODE_FILES would change every snapshot's
+# fingerprint and make `verify` report a code change.
+TRAINING_CODE_FILES: tuple[str, ...] = (
+    "labels.py",
+    "selection.py",
+    "experiment.py",
+    "training_flow.py",
+    "tracking.py",
+)
+
+
+def training_code_fingerprint(src_root: Path) -> str:
+    """SHA-256 over TRAINING_CODE_FILES (path + content) in sorted order, CRLF normalised to LF
+    (the same recipe as snapshots.code_fingerprint)."""
+    src_root = Path(src_root)
+    digest = hashlib.sha256()
+    for name in sorted(TRAINING_CODE_FILES):
+        data = (src_root / name).read_bytes().replace(b"\r\n", b"\n")
+        digest.update(name.encode() + b"\0")
+        digest.update(f"{len(data)}\0".encode() + data)
+    return digest.hexdigest()
 
 
 class TrackingUnavailable(RuntimeError):
@@ -87,6 +114,7 @@ class MlflowLogger:
         self.client = MlflowClient(tracking_uri)
         self.experiment_id = _experiment_id(self.client, experiment, artifact_location)
         self.parent_run_id: str | None = None
+        self._lineage: dict[str, str] = {}  # the parent's tags, copied onto every child run
         self._ended = False
 
     def __enter__(self) -> "MlflowLogger":
@@ -109,7 +137,8 @@ class MlflowLogger:
         self.client.set_terminated(self.parent_run_id, "FAILED")
 
     def start(self, params: dict, tags: dict) -> None:
-        run = self.client.create_run(self.experiment_id, tags={k: str(v) for k, v in tags.items()})
+        self._lineage = {k: str(v) for k, v in tags.items()}
+        run = self.client.create_run(self.experiment_id, tags=self._lineage)
         self.parent_run_id = run.info.run_id
         self.client.log_batch(
             self.parent_run_id,
@@ -119,7 +148,7 @@ class MlflowLogger:
     def log_fit(self, result: FitResult) -> None:
         assert self.parent_run_id is not None, "start() before log_fit()"
         child = self.client.create_run(
-            self.experiment_id, tags={MLFLOW_PARENT_RUN_ID: self.parent_run_id}
+            self.experiment_id, tags={**self._lineage, MLFLOW_PARENT_RUN_ID: self.parent_run_id}
         )
         run_id = child.info.run_id
         try:
@@ -171,12 +200,14 @@ def register_final_model(
     run_id: str | None = None,
     experiment: str = EXPERIMENT,
     artifact_location: str | None = None,  # tests only; the server decides otherwise
+    artifacts: dict[str, dict] | None = None,
 ) -> str:
     """Log the sklearn model under a run and register it as `next-move`; return the version.
 
     run_id: the parent run to log under (MlflowLogger.parent_run_id); without one a new run is
     opened. tags are set on the registered model version (snapshot_version, dataset_fingerprint,
-    label_version, code_fingerprint, selection_method, selection_reason, ...).
+    label_version, code_fingerprint, selection_method, selection_reason, ...). artifacts: file
+    name -> dict, each written as a JSON artifact on the same run (training_frames.json).
     """
     mlflow.set_tracking_uri(tracking_uri)
     client = MlflowClient(tracking_uri)
@@ -187,6 +218,8 @@ def register_final_model(
     with mlflow.start_run(run_id=run_id):
         if params:
             mlflow.log_params({k: str(v) for k, v in params.items()})
+        for name, content in (artifacts or {}).items():
+            mlflow.log_dict(content, name)
         info = mlflow.sklearn.log_model(
             model,
             name="model",

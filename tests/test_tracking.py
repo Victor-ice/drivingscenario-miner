@@ -1,4 +1,6 @@
+import json
 import time
+from pathlib import Path
 
 import mlflow
 import pytest
@@ -6,13 +8,16 @@ from mlflow import MlflowClient
 from sklearn.dummy import DummyClassifier
 
 from scenario_miner.experiment import FitResult
+from scenario_miner.snapshots import CODE_FILES
 from scenario_miner.tracking import (
     MODEL_NAME,
+    TRAINING_CODE_FILES,
     MlflowLogger,
     TrackingUnavailable,
     check_reachable,
     register_final_model,
     run_url,
+    training_code_fingerprint,
 )
 
 PARAMS = {"budget": 400, "n_folds": 5, "seeds": "0-19", "cutoff": 0.9, "model": "logreg"}
@@ -69,6 +74,8 @@ def test_child_run_per_fit_with_params_and_metrics(uri, tmp_path):
     assert parent[0].data.metrics["diff_mean"] == 0.02
     assert parent[0].info.status == "FINISHED"
     assert {k.data.tags["mlflow.parentRunId"] for k in kids} == {parent[0].info.run_id}
+    for kid in kids:  # every fit carries the parent's lineage tags (snapshot, fingerprints, ...)
+        assert {k: kid.data.tags.get(k) for k in TAGS} == TAGS
     kid = next(k for k in kids if k.data.params["seed"] == "2")
     assert kid.data.params == {
         "method": "curated",
@@ -119,6 +126,49 @@ def test_register_final_model_tags(uri, tmp_path):
     assert "mlflow.parentRunId" not in run.data.tags
     loaded = mlflow.sklearn.load_model(f"models:/{MODEL_NAME}/1")
     assert list(loaded.predict([[0.0]])) == ["a"]
+
+
+def test_register_final_model_logs_artifacts(uri, tmp_path):
+    model = DummyClassifier().fit([[0.0], [1.0]], ["a", "b"])
+    frames = {"method": "random", "seed": 0, "tokens": ["t1", "t2"]}
+    version = register_final_model(
+        uri,
+        model,
+        TAGS,
+        params={"final_method": "random", "final_seed": 0},
+        artifacts={"training_frames.json": frames},
+        artifact_location=str(tmp_path / "art"),
+    )
+    client = MlflowClient(uri)
+    run_id = client.get_model_version(MODEL_NAME, version).run_id
+    assert "training_frames.json" in {a.path for a in client.list_artifacts(run_id)}
+    path = client.download_artifacts(run_id, "training_frames.json", str(tmp_path / "dl"))
+    assert json.loads(Path(path).read_text()) == frames
+    assert client.get_run(run_id).data.params["final_seed"] == "0"
+
+
+def test_training_code_fingerprint_covers_week4_training_code(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    for name in TRAINING_CODE_FILES:
+        (src / name).write_text(f"# {name}\n")
+    (src / "cli.py").write_text("# not training code\n")
+    before = training_code_fingerprint(src)
+    assert len(before) == 64
+    (src / "cli.py").write_text("# changed\n")
+    assert training_code_fingerprint(src) == before  # only the training files count
+    (src / "experiment.py").write_bytes(b"# experiment.py\r\n")
+    assert training_code_fingerprint(src) == before  # CRLF and LF hash the same
+    (src / "experiment.py").write_text("# experiment.py changed\n")
+    assert training_code_fingerprint(src) != before
+    assert set(TRAINING_CODE_FILES) == {
+        "labels.py",
+        "selection.py",
+        "experiment.py",
+        "training_flow.py",
+        "tracking.py",
+    }
+    assert not set(TRAINING_CODE_FILES) & set(CODE_FILES)  # week 3 snapshots stay unaffected
 
 
 def test_check_reachable_fails_fast(uri):

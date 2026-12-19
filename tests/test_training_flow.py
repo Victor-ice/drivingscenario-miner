@@ -4,7 +4,9 @@ Fixture: two scenes with 12 front sweeps each, richer CAN (add_training_can) so 
 trains on two classes, HashEmbedder, a snapshot made the way week 3's tests make one.
 """
 
+import json
 import os
+from pathlib import Path
 
 import pytest
 from mlflow import MlflowClient
@@ -91,6 +93,34 @@ def test_train_compare_end_to_end_on_fixture(train_env, mlflow_uri, engine):
     assert result.final_method == "curated" or result.final_method == "random"
 
     assert result.primary.n_pairs > 0 and result.primary.skipped == 0
+
+    # lineage: every child carries the parent's snapshot and fingerprint tags
+    lineage = ("snapshot_version", "dataset_fingerprint", "code_fingerprint")
+    lineage += ("training_code_fingerprint", "label_version")
+    assert len(tags["training_code_fingerprint"]) == 64
+    for child in children:
+        assert {k: child.data.tags[k] for k in lineage} == {k: tags[k] for k in lineage}
+
+    # the final model names its exact training frames, method and seed
+    parent = parents[0]
+    assert versions[0].run_id == parent.info.run_id
+    assert parent.data.params["final_method"] == result.final_method
+    assert parent.data.params["final_seed"] == "0"
+    path = client.download_artifacts(parent.info.run_id, "training_frames.json", "dl")
+    frames = json.loads(Path(path).read_text())
+    assert frames["method"] == result.final_method and frames["seed"] == 0
+    assert frames["snapshot_version"] == 1
+    assert frames["dataset_fingerprint"] == result.dataset_fingerprint
+    assert len(frames["tokens"]) == result.final_n_train == len(set(frames["tokens"]))
+    assert frames["tokens"] == sorted(frames["tokens"])
+    with engine.connect() as conn:
+        pool_tokens = set(conn.execute(text("SELECT token FROM training_frames")).scalars())
+    assert set(frames["tokens"]) <= pool_tokens
+    mv = versions[0].tags
+    assert mv["selection_method"] == result.final_method and mv["selection_seed"] == "0"
+    assert mv["dataset_fingerprint"] == result.dataset_fingerprint
+    assert mv["training_code_fingerprint"] == tags["training_code_fingerprint"]
+    assert mv["training_frames_fingerprint"] == frames["training_frames_fingerprint"]
     assert result.n_scenes == 2 and result.n_frames > 0
     assert result.n_inherited + result.n_untagged == result.n_frames
 

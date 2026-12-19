@@ -2,8 +2,9 @@
 
 prepare (sync + embed + label the front frames) -> primary comparison -> secondary analyses
 (ablation, C sensitivity) -> final model registered as `next-move`. Every fit is one MLflow
-child run under one parent run. The registered model depends only on the primary comparison;
-the secondary analyses are logged and printed, labelled "secondary", and never change it.
+child run under one parent run; both carry the lineage tags. The registered model depends only
+on the primary comparison; the secondary analyses are logged and printed, labelled "secondary",
+and never change it. Its exact training frames are logged as training_frames.json.
 
 Fitting runs with one BLAS thread (threadpoolctl). lbfgs with several threads can add floats in
 a different order from run to run, so the same seeds would give numbers that differ in the last
@@ -38,6 +39,7 @@ from scenario_miner.tracking import (
     MlflowLogger,
     check_reachable,
     register_final_model,
+    training_code_fingerprint,
 )
 from scenario_miner.training_frames import (
     embed_training_frames,
@@ -164,15 +166,38 @@ def run_secondary_task(
     return ablation, sensitivity
 
 
+def training_frames_record(
+    subset, method: str, seed: int, budget: int, cutoff: float, tags: dict
+) -> dict:
+    """The final model's training frames as logged (training_frames.json): the exact tokens,
+    sorted, with the method, seed and settings that selected them from the snapshot's pool."""
+    return {
+        "method": method,
+        "seed": seed,
+        "budget": budget,
+        "cutoff": cutoff,
+        "snapshot_version": int(tags["snapshot_version"]),
+        "dataset_fingerprint": tags["dataset_fingerprint"],  # the whole pool drawn from
+        "training_frames_fingerprint": xp.dataset_fingerprint(subset),  # these frames only
+        "label_version": tags["label_version"],
+        "n_frames": len(subset),
+        "tokens": sorted(f.token for f in subset),
+    }
+
+
 @task(**_TASK_OPTIONS)
 def register_final_model_task(
     pool, state, primary, budget: int, cutoff: float, tracking_uri: str, tags: dict, run_id: str
 ) -> tuple[str, str, str, int]:
-    """Train the final model from the PRIMARY comparison's choice and register it.
+    """Train the final model from the PRIMARY comparison's choice and register it, with its
+    exact training frames (training_frames.json), method and seed recorded on the run.
     Returns (method, reason, model version, training size)."""
     method, reason = xp.choose_final_method(primary)
+    seed = xp.FINAL_SEED
     with threadpool_limits(limits=1):
-        model, n_train = xp.train_final_model(pool, state, method, budget, cutoff)
+        model, subset = xp.train_final_model(pool, state, method, budget, cutoff, seed=seed)
+    n_train = len(subset)
+    record = training_frames_record(subset, method, seed, budget, cutoff, tags)
     chatter = io.StringIO()  # MLflow prints "Successfully registered model ..." to stderr
     with contextlib.redirect_stderr(chatter):
         version = register_final_model(
@@ -181,11 +206,14 @@ def register_final_model_task(
             {
                 **tags,
                 "selection_method": method,
+                "selection_seed": str(seed),
                 "selection_reason": reason,
                 "n_train": str(n_train),
+                "training_frames_fingerprint": record["training_frames_fingerprint"],
             },
-            params={"final_method": method, "final_n_train": n_train},
+            params={"final_method": method, "final_seed": seed, "final_n_train": n_train},
             run_id=run_id,
+            artifacts={"training_frames.json": record},
         )
     get_run_logger().info("registered %s v%s (%s, %d frames)", MODEL_NAME, version, method, n_train)
     return method, reason, version, n_train
@@ -227,11 +255,13 @@ def train_compare(budget: int = xp.BUDGET, seeds: int = 20, n_folds: int = xp.N_
     pool, state = prep.pool, prep.state
     fingerprint = xp.dataset_fingerprint(pool)
     dropped = sum(prep.labels.dropped.values())
+    src_root = settings.repo_root / "src" / "scenario_miner"
     tags = {
         "snapshot_version": snapshot.version,
         "dataset_fingerprint": fingerprint,
         "label_version": LABEL_VERSION,
-        "code_fingerprint": code_fingerprint(settings.repo_root / "src" / "scenario_miner"),
+        "code_fingerprint": code_fingerprint(src_root),  # week 1-3 dataset code
+        "training_code_fingerprint": training_code_fingerprint(src_root),  # week 4 training code
         "git_commit": read_git_commit(settings.repo_root),
         "embedder": prep.embedder_identity,
     }
