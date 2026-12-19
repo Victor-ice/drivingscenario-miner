@@ -37,7 +37,8 @@ dev = [
     "jupyterlab",
 ]
 # The local vision-language model (GPU `vlm` service only; CUDA torch comes from the
-# Dockerfile's TORCH_INDEX build argument). Exact pins: the VLM answers are reproducible.
+# Dockerfile's TORCH_INDEX build argument and is not pinned). transformers and accelerate are
+# pinned exactly here, and the model name and revision in config.py.
 vlm = [
     "transformers==5.27.1",
     "accelerate==1.16.0",  # device_map="cuda" loading

@@ -37,7 +37,7 @@ jobs:
       - name: Lint
         run: ruff check .
       - name: Test
-        run: pytest -v -m "not pipeline and not clip and not training"
+        run: pytest -v -m "not pipeline and not clip and not training and not vlm"
       - name: Pipeline end-to-end (fixture data, injected outage)
         run: pytest -v -m pipeline
       - name: Training end-to-end (fixture data)

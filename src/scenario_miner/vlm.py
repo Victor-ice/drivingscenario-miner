@@ -1,8 +1,10 @@
 """Tag front-camera pictures with a vision-language model (VLM), model-agnostic.
 
 The real model lives behind the `VlmModel` protocol (a separate Docker service installs it);
-nothing here imports transformers or torch. Answers are stored per (picture, version) so a
-changed prompt or model never overwrites an earlier run; `tags` gets `source = 'vlm'` rows only.
+nothing here imports transformers or torch. `vlm_answers` keeps every answer per (picture,
+version), so a changed prompt or model never overwrites an earlier run there. `tags` gets
+`source = 'vlm'` rows only and holds the latest answered version per picture (a new answer
+replaces that picture's earlier VLM tags).
 """
 
 import hashlib
