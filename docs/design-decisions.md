@@ -564,10 +564,16 @@ which had already ingested drop 1.
   for 2,424 frames. Embeddings are cached by content hash and model, so the demo runs in
   about a minute, and a new model or a changed image can't hit a stale entry."
 
-## Training data and VLM tags (week 4, decided; measurements added once they are run)
+## Training data and VLM tags (week 4, with the numbers measured on nuScenes mini)
 
 Week 4 links scenarios to model performance (Data Analyst posting) and ties every model to
 the exact data it was trained on (MLOps posting).
+
+Measured on the owner's laptop: the VLM on its GTX 1650 Ti (4 GB) on 2026-12-17, the
+training comparison on the CPU on 2026-12-19. `train-compare` took 2 min 19 s wall clock,
+including container start, for 1,000 fits plus the final model. A second run in a new
+process printed every number identically; only the registered version differed (v2,
+because v1 already existed).
 
 ### MLflow for experiment tracking and the model registry
 - **Decision:** an MLflow server in Docker Compose (http://localhost:5000). Every training
@@ -583,15 +589,26 @@ the exact data it was trained on (MLOps posting).
   That conflicts with the project's local-only rule and with "anyone can rebuild this".
 - **Trade-off:** one more service and web page to keep running. Accepted, because that
   page is what an interviewer clicks.
+- **Measured:** experiment `curated-vs-random`, one parent run per `train-compare` call with
+  1,000 child runs (100 fits each for random, curated and state only, the three ablations,
+  and random and curated at C = 0.1 and C = 10). The parent run and the registered model
+  carry snapshot version 2, dataset fingerprint `126ab73b…`, label version `next-move-v1`,
+  code fingerprint `213165dc…`, git commit and embedder. `next-move` v1 records selection
+  method `random` and reason "random better: 95% interval of curated - random (-0.039,
+  -0.006) excludes 0". v2 is the same model from the reproducibility rerun.
 - **Say it:** "Every model in the registry carries the snapshot version and a fingerprint
-  of its training frames, so 'which data trained this?' is one click, and the snapshot can
-  be verified independently."
+  of its training frames. The registered model even records why it was trained on random
+  frames: the interval excluded zero."
 
 ### The model predicts the car's next move, labelled from the CAN bus
 - **Decision:** from one front-camera picture (its CLIP vector) plus the car's current
   speed and turn rate, predict what the car does in the next 1.5 s: keep going, slow
   down, stop, turn left or turn right. A "state only" model without the picture is
   reported next to it.
+- **Label rules (`next-move-v1`, first match wins):** stop if the speed 1.5 s later is below
+  0.5 m/s; turn if the mean yaw rate over the window is at least 0.1 rad/s while moving at
+  least 1.0 m/s; slow down if the speed drops by at least 1.0 m/s; otherwise keep going.
+  The stop and turn thresholds are week 2's; the 1.0 m/s drop is new.
 - **Why:** labels come from the CAN bus for free, so the ~1,900 unlabelled sweep frames can
   be used. That makes the training pool about 4× the budget, so the choice of frames
   actually matters. It is also the camera-only, end-to-end driving idea MotifDrive builds.
@@ -601,12 +618,24 @@ the exact data it was trained on (MLOps posting).
   fast the car is going, so a picture-only model would sit near chance and the
   curated-vs-random comparison would mostly measure noise. End-to-end driving models
   get the vehicle's own state as input too.
+- **Changed at the data check, before any training:** the CAN `vehicle_monitor` signal is
+  2 Hz with microsecond jitter, so a strict "gap over 0.5 s" rule dropped 1,937 of 2,342
+  frames. A gap now means a missing message (consecutive messages more than 0.75 s apart).
+  Right turns occur only in scene-0916, so with scene-level folds they could never be both
+  trained on and tested; turn_left and turn_right were merged into `turn` (the stored labels
+  keep left and right).
 - **Trade-off:** current speed alone already predicts a lot (a stopped car tends to stay
   stopped). The state-only baseline shows exactly how much the picture adds, so this
   can't hide behind one number.
+- **Measured:** 2,222 labelled front frames, 120 dropped for CAN gaps. Classes: keep_going
+  1,270, slow_down 94, stop 580, turn 278 (turn_left 186 + turn_right 92). Balanced
+  accuracy: state only 0.61 ± 0.16, random with the picture 0.60 ± 0.14 (mean ± sd over 20
+  repeats × 5 folds). No interval was pre-registered for this pair, so it is a description:
+  the picture added nothing measurable at this size.
 - **Say it:** "The picture alone can't show speed, so I gave the model the car's state,
-  as real planners get, and reported a state-only baseline so you can see what the
-  camera adds." 
+  as real planners get, and reported a state-only baseline. It scored 0.61 against 0.60
+  with the picture, so on 10 scenes the camera adds nothing measurable, and the README
+  says so."
 
 ### The comparison is fixed before any result is seen
 - **Decision:** model (logistic regression on CLIP vectors, C = 1.0), metric (balanced
@@ -618,8 +647,15 @@ the exact data it was trained on (MLOps posting).
   null result counts as success if explained well.
 - **Trade-off:** if a fixed choice turns out poor, the result stays as measured; any later
   change is reported alongside the original.
+- **Measured:** random 0.60 ± 0.14, curated 0.58 ± 0.16. Curated − random = -0.022, 95%
+  bootstrap interval -0.039 … -0.006 over 100 paired fits. The interval excludes 0, so by
+  the rule random is better at this data size, and the registered model was trained on a
+  random subset. The difference is less than a sixth of the run-to-run spread. Nothing
+  pre-registered was changed after the results.
 - **Say it:** "I pre-registered the comparison: metric, budget, folds and the curation
-  rule were in the design doc before the first fit, so the result can't have been tuned."
+  rule were in the design doc before the first fit. Curated came out slightly worse, -0.022
+  with an interval of -0.039 to -0.006, and that is what the README reports and what the
+  registry followed."
 
 ### Ablation and a sensitivity check, but no tuning
 - **Decision (owner, before any result):** two secondary analyses. (1) A curation
@@ -628,15 +664,22 @@ the exact data it was trained on (MLOps posting).
   comparison rerun with C = 0.1 and C = 10, checking the conclusion is the same as at
   C = 1.0. C is never chosen by its test score.
 - **Why:** the ablation answers "which part of curation matters", the question a curation
-  team actually acts on. The sensitivity check shows the result isn't an artifact of one
-  setting, without the risk of tuning on the test scenes.
+  team actually acts on. The sensitivity check shows whether the result is an artifact of
+  one setting, without the risk of tuning on the test scenes.
 - **Alternative rejected:** nested tuning of C inside the training scenes. Legitimate, but
   on 400-frame subsets from 8 scenes the inner choice is noisy and harder to explain.
 - **Trade-off:** more comparisons on 10 scenes raise the chance one looks good by luck, so
   they are labelled secondary and can't change the primary conclusion or the registered
   model.
-- **Say it:** "I didn't tune. I fixed the setting, then showed the conclusion holds at ten
-  times smaller and larger, and ablated the curation rule to see which step carries it."
+- **Measured (secondary):** ablation minus full curated: no_dedup -0.001 (-0.006 … +0.006),
+  no_balance +0.031 (+0.016 … +0.048), no_rare +0.015 (+0.003 … +0.028). Curated scored
+  higher with the balancing or the rare-tag step switched off, and removing duplicate
+  removal changed nothing measurable. Sensitivity, curated − random: C = 0.1 -0.036 (-0.054
+  … -0.019), random better; C = 10 +0.006 (-0.007 … +0.020), no measurable difference. So
+  "same conclusion: no": the verdict depends on C, which makes the primary result weak.
+- **Say it:** "I didn't tune. Random still won at C = 0.1, but at C = 10 there was no
+  measurable difference, so I call the result weak. The ablation showed the class
+  balancing step cost 0.031, the opposite of what I expected, and I reported it."
 
 ### Curated = near-duplicates dropped, moves balanced, rare scenarios preferred
 - **Decision:** curated subsets drop near-duplicates (week 3 rule, cut-off 0.99), take an
@@ -646,12 +689,38 @@ the exact data it was trained on (MLOps posting).
   behaviours, and over-sample rare situations.
 - **Trade-off:** balancing uses the labels, which real curation often can't. Here labels
   come free from the CAN bus, so it is realistic for this task.
+- **Measured:** training pools of 1,761–1,790 frames per fold; dropping near-duplicates
+  removes 82–129 of them (5–7%), leaving 1,632–1,695, far above the 400 budget. Every fold
+  keeps all four moves after it, with 42–86 slow_down frames. On this data, curation lost
+  to random (-0.022), and the ablation points at the balancing and rare-tag steps. A
+  possible reason, not tested: the model already weights classes
+  (`class_weight="balanced"`), so balancing the subset as well mainly leaves fewer and less
+  varied frames of the common moves.
+- **Say it:** "My curation rule is what a curation team does, and on this data it lost to
+  random by 0.022. The ablation says the balancing step cost the most; my next test would
+  be balancing without class weights, or class weights without balancing."
 
 ### Scene-level folds and paired differences
 - **Decision:** train and test never share a scene; curated and random are compared on the
   same seed and fold, and the difference gets a 95% bootstrap interval.
 - **Why:** frames from one scene look alike, so a random frame split would leak and
   inflate both scores. Pairing removes fold-to-fold noise from the comparison.
+- **Trade-off:** the bootstrap covers subset-selection variance (which 400 frames are
+  drawn), not scene variance: the 20 repeats of a fold share its two test scenes, and there
+  are only 10 scenes. Classes cluster in a few scenes (stop in 0553, 0757 and 1100), so some
+  folds test few frames of a class; the fold that tests scene-0916 and scene-1077 has only
+  3 slow_down test frames.
+- **Measured, by scenario** (pooled balanced accuracy on test frames carrying the tag,
+  state only / random / curated; no intervals, so descriptive): at_intersection 0.57 / 0.63
+  / 0.63, cyclist 0.73 / 0.67 / 0.53, night 0.93 / 0.96 / 0.97, pedestrian_in_path 0.43 /
+  0.46 / 0.45, pedestrian_on_crosswalk 0.56 / 0.66 / 0.68. The motion tags partly coincide
+  with the labels by construction: stopped and first_in_line are 0.50 for all three (554 of
+  576 stopped frames are labelled stop), turning_left 0.32 / 0.34 / 0.36, turning_right 0.29
+  / 0.50 / 0.50. Below the 30-frame floor, reported as too few: cut_in 13, ego_lane_change
+  6, hard_braking 17.
+- **Say it:** "Train and test never share a scene. The interval only covers which 400
+  frames were picked, not which scenes, because the 20 repeats share a fold's test scenes;
+  with 10 scenes that is the honest limit, and the README says so."
 
 ### A local open VLM on the GPU, not an API
 - **Decision:** a small open vision-language model, pinned to an exact revision, runs in its
@@ -659,11 +728,34 @@ the exact data it was trained on (MLOps posting).
 - **Why, over the Claude API:** free, no pictures leave the machine, and a pinned revision
   gives the same answers on a rerun. A hosted model can change under you. The API would
   give stronger answers; the write-up says so.
-- **Why, over the CPU:** hours instead of minutes for 404 pictures.
+- **Why, over the CPU:** the design assumed the CPU would take hours for 404 pictures. The
+  CPU was not timed; on the GPU the full run took 1 h 56 min.
+- **How the model was chosen:** a timed check of three candidates on the same 10 pictures
+  (full 1600×900, greedy decoding, the frozen prompt), before the full run:
+
+  | Model @ revision | Loaded as | Peak GPU memory | s / picture (mean of 10) | Parseable |
+  | --- | --- | --- | --- | --- |
+  | Qwen/Qwen3.5-0.8B @ 2fc06364 (chosen) | fp16 | 1.87 GiB | 16.8 (15.3–18.1) | 10/10 |
+  | Qwen/Qwen3-VL-2B-Instruct @ 89644892 | 4-bit NF4 (fp16 is 4.26 GB) | 1.91 GiB | 32.7 (32.4–33.2) | 10/10 |
+  | HuggingFaceTB/SmolVLM-500M-Instruct @ 753c1752 | fp16 | 1.27 GiB | 13.0 (12.6–13.8) | 0/10 |
+
+  Qwen3.5-0.8B fits without quantization, is twice as fast as the 2B model, answered 10/10
+  in valid JSON and called night right on all 10. The 2B model said yes to congestion and
+  first_in_line on the same picture, which contradict each other by the prompt's own
+  definitions. SmolVLM copied the answer template ("yes or no") on every picture. All three
+  are Apache-2.0; gated models and models that run code from the Hub were excluded.
 - **Trade-off:** a model that fits in 4 GB is weak, and the separate CUDA image adds setup.
-  The main image and CI stay CPU-only and fast.
-- **Say it:** "I served a VLM on a 4 GB laptop GPU in its own container, pinned to a model
-  revision, and measured it against human judgements instead of trusting it."
+  The main image and CI stay CPU-only and fast. Transformers' downloadable attention
+  kernels are switched off (they are unpinned code and failed to compile in the slim
+  image), so the built-in, slower path is used; the times above already include that.
+- **Measured:** full run `Qwen/Qwen3.5-0.8B@2fc06364+p83a913fc` (prompt hash 83a913fc,
+  frozen before the run and before any judging): 404 of 404 answered, 0 unparseable, 1 h 56
+  min (about 17 s per picture); a rerun skipped all 404 in 16 s. Yes counts out of 404:
+  night 199, at_intersection 71, congestion 26, cyclist 7, first_in_line 1,
+  pedestrian_in_path 1, pedestrian_on_crosswalk 1, rain 0.
+- **Say it:** "I served a 0.8B VLM on a 4 GB laptop GPU in its own container, pinned to a
+  model revision, picked by a timed check of three candidates, and measured it against human
+  judgements instead of trusting it."
 
 ### VLM answers are measured, not trusted
 - **Decision:** VLM answers are stored as tags with their own source and version, and
@@ -674,3 +766,27 @@ the exact data it was trained on (MLOps posting).
   that the other misses, at the cost of 40 pictures instead of all 404.
 - **Trade-off:** disagreements are a biased sample; they compare the methods where they
   differ, not their overall accuracy. The write-up says so.
+- **Measured:**
+  - Against the week 2 judged rule hits (VLM agrees with the owner): night 10/10, rain
+    10/10, at_intersection 7/10, pedestrian_in_path 1/10, pedestrian_on_crosswalk 0/2,
+    cyclist 1/1, congestion 3/3, first_in_line 0/10. Where the owner had judged the hits
+    wrong (rain, congestion, most at_intersection), the VLM agrees by saying no; where they
+    were right (first_in_line, pedestrian_in_path), it mostly says no.
+  - Agreement with the rules on all 404 (no ground truth): night 313, rain 404,
+    at_intersection 279, pedestrian_in_path 351, pedestrian_on_crosswalk 265, cyclist 362,
+    congestion 378, first_in_line 338.
+  - 542 (picture, tag) disagreements; 40 sampled, stratified by tag (rain has none: both say
+    no on all 404). The owner judged them without knowing which side said yes; Claude (the
+    owner's coding assistant) judged the same 40 blind and independently. They agreed on
+    38 of 38 where both gave a yes/no (Claude said "can't tell" on 2 the owner marked yes);
+    the owner's answers are final. **Rules right 29/40, VLM right 11/40.** Per tag (rules
+    right / VLM right of n): at_intersection 4/2 of 6, congestion 6/0 of 6, cyclist 2/4 of
+    6, first_in_line 6/0 of 6, night 6/0 of 6, pedestrian_in_path 3/2 of 5,
+    pedestrian_on_crosswalk 2/3 of 5.
+  - The VLM over-tags night (199/404: all 121 night-scene pictures plus many overcast
+    daytime ones, 39 of 41 in scene-0757) and rarely says yes to pedestrians, cyclists or
+    first in line.
+- **Say it:** "Where the VLM and the rules disagreed, the owner sided with the rules 29
+  times out of 40. The 0.8B model calls overcast days night and almost never sees
+  pedestrians, though it beat the rules on cyclists, 4 of 6. It stays a measured second
+  opinion, not a replacement."

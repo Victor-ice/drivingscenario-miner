@@ -14,12 +14,16 @@ situations (at an intersection, pedestrian in our path, cut-in, first in line at
 line, ...) computed from the HD map, the car's own CAN bus signals and the 3D boxes, and
 reports how those situations are spread over the data. New recordings go through an
 orchestrated pipeline with retries and alerts, and every dataset version is a snapshot that
-can rebuild its own results.
+can rebuild its own results. Last, it tests whether curated training data beats random
+data for a small driving model (every fit tracked in MLflow), and measures a local
+vision-language model's tags against the rules and the owner's judgements.
 
-> **Status: week 3 of 4.** Ingest, embeddings, search, rule-based scenario tags, a coverage
-> report and a Streamlit UI (weeks 1–2); a Prefect pipeline over data drops with retries,
-> alerts, near-duplicate marking and verifiable dataset snapshots (week 3). Next: a
-> curated-vs-random training data comparison (see [Roadmap](#roadmap)).
+> **Status: all 4 weeks done.** Ingest, embeddings, search, rule-based scenario tags, a
+> coverage report and a Streamlit UI (weeks 1–2); a Prefect pipeline over data drops with
+> retries, alerts, near-duplicate marking and verifiable dataset snapshots (week 3); a
+> pre-registered curated-vs-random training data experiment tracked in MLflow, and VLM tags
+> measured against the rules (week 4: [Training data experiment](#training-data-experiment),
+> [VLM tags](#vlm-tags)).
 
 ## Pipeline demo
 
@@ -224,6 +228,254 @@ output as above.
 - **Near-duplicate cut-off 0.99**, chosen by the owner after judging pairs by eye; no
   similarity band met the planned 90% rule (see [Near-duplicates](#near-duplicates)).
 
+## Training data experiment
+
+Does a curated training set beat a random one of the same size? One command runs the whole
+comparison as a Prefect flow (`train_compare`, on the dashboard at http://localhost:4200) and
+logs every fit to MLflow:
+
+```bash
+docker compose up -d mlflow prefect-server
+docker compose run --rm pipeline scenario-miner train-compare
+```
+
+Real output on nuScenes mini (same laptop, CPU only; 2 min 19 s wall clock including
+container start; Compose's container-status lines are left out):
+
+```
+scenario-miner train-compare
+  snapshot v2 (code 213165d) · 2,222 front frames · 10 scenes · labels next-move-v1
+  budget 400 frames · 5 scene folds · 20 repeats · logistic regression on CLIP + speed + yaw rate
+                 balanced accuracy (mean ± sd over repeats x folds)
+  state only (no picture)  0.61 ± 0.16
+  random         0.60 ± 0.14
+  curated        0.58 ± 0.16      difference -0.022 (95% interval -0.039 … -0.006)
+  result: random better
+  secondary: ablation vs curated   no_dedup -0.001 (-0.006 … +0.006)  no_balance +0.031 (+0.016 … +0.048)  no_rare +0.015 (+0.003 … +0.028)
+  secondary: C = 0.1 / 10           difference -0.036 (-0.054 … -0.019) / +0.006 (-0.007 … +0.020)   same conclusion: no
+  by scenario (pooled balanced accuracy; tags with at least 30 tagged test frames):
+                             state_only      random     curated
+    at_intersection                0.57        0.63        0.63
+    cyclist                        0.73        0.67        0.53
+    first_in_line                  0.50        0.50        0.50
+    night                          0.93        0.96        0.97
+    pedestrian_in_path             0.43        0.46        0.45
+    pedestrian_on_crosswalk        0.56        0.66        0.68
+    stopped                        0.50        0.50        0.50
+    turning_left                   0.32        0.34        0.36
+    turning_right                  0.29        0.50        0.50
+  below the floor, not reported: cut_in, ego_lane_change, hard_braking
+  final model: random on 400 frames (random better: 95% interval of curated - random (-0.039, -0.006) excludes 0)
+  frames with inherited tags: 1,792 · carrying none: 430 · dropped for missing CAN: 120
+  MLflow: http://localhost:5000/#/experiments/1   model registered: next-move v1
+```
+
+A second run, in a new process, printed every number identically. Only the last line
+differed (`next-move v2`), because the registry already held v1.
+
+**The task.** From one front-camera picture (its CLIP vector) plus the car's current speed
+and yaw rate from the CAN bus, predict what the car does in the next 1.5 s: keep going, slow
+down, stop or turn. The labels (`next-move-v1`) come from the CAN bus too, so the camera
+sweeps between keyframes can be used: 2,222 front frames in all, after 120 were dropped for
+a gap in the CAN data. Classes: keep_going 1,270 · stop 580 · turn 278 · slow_down 94. Left
+and right turns are merged into `turn`, because right turns occur in only one scene
+(scene-0916): with scene-level folds they could never be both trained on and tested. Speed
+and yaw rate are inputs because a still picture cannot show speed; real driving models get
+the car's own state too. The label rules are in
+[docs/design-decisions.md](docs/design-decisions.md#training-data-and-vlm-tags-week-4-with-the-numbers-measured-on-nuscenes-mini).
+
+**The comparison was fixed before any result was seen.** Everything below was written in the
+[week 4 design](docs/superpowers/specs/2026-12-17-week4-design.md) and pinned in code before the
+first fit, and nothing changed afterwards:
+
+- **Model:** logistic regression (scikit-learn, `C = 1.0`, class-balanced weights) on the
+  512 CLIP numbers plus speed and yaw rate. No tuning.
+- **Budget:** 400 training frames per fit, from a pool of 1,761–1,790 frames per fold.
+- **Random:** 400 frames drawn uniformly from the pool. **Curated:** drop near-duplicates
+  (week 3's rule, cosine ≥ 0.99), take an equal share of each next move, and within a move
+  prefer frames carrying rarer scenario tags.
+- **Folds and repeats:** 5 folds of 2 scenes each (by sorted name), so train and test never
+  share a scene; 20 seeds per fold. Curated and random use the same seed and fold, which
+  gives 100 paired differences.
+- **Metric:** balanced accuracy (the mean recall over the four moves; chance is 0.25),
+  because keep_going dominates and plain accuracy would reward always predicting it. The
+  paired difference gets a 95% bootstrap interval (10,000 resamples, seed 0).
+- **Baseline:** "state only", the same model on speed and yaw rate alone, trained on the
+  random subsets, to show how much the picture adds.
+- **Interpretation rule:** if the interval includes 0, "no measurable difference at this data
+  size"; if it excludes 0, the better method wins and is the one registered.
+
+**Result: random is better than curated at this data size.** Curated − random is -0.022
+balanced accuracy, and its 95% interval (-0.039 … -0.006) lies entirely below 0, so by the
+pre-registered rule random wins. The difference is small: less than a sixth of the
+run-to-run spread (sd 0.14–0.16, which mostly reflects how different the folds are). The
+interval only covers part of the uncertainty; see the limits below. Following the same rule,
+the registered model `next-move` v1 was trained on a random 400-frame subset of all 10
+scenes.
+
+**The picture added nothing measurable.** The state-only model scored 0.61 ± 0.16, the same
+as random with the picture (0.60 ± 0.14). No interval was pre-registered for this
+comparison, so it is a description rather than a test. It says most of what this model
+predicts comes from the car's own speed and yaw rate, and one frame's CLIP vector adds
+little at this size.
+
+**Secondary analyses**, fixed before any result. They are labelled secondary because more
+comparisons on 10 scenes raise the chance that one looks good by luck; none of them changes
+the result above or the registered model.
+
+- **Curation ablation** (the curated rule with one step removed, minus full curated):
+  without near-duplicate removal -0.001 (-0.006 … +0.006), no measurable difference, which
+  fits the 0.99 cut-off removing only 82–129 frames (5–7%) of a fold's pool. Without class
+  balancing +0.031 (+0.016 … +0.048) and without the rare-tag preference +0.015 (+0.003 …
+  +0.028): curated
+  scored *higher* with either step switched off. So the two steps meant to help are the
+  ones that cost score here. A possible reason, not tested: the model already weights the
+  classes (`class_weight="balanced"`), so balancing the subset as well mainly leaves fewer
+  and less varied frames of the common moves.
+- **Sensitivity to C** (a check, not tuning; `C = 1.0` stays primary): at C = 0.1 the
+  difference is -0.036 (-0.054 … -0.019), random better again; at C = 10 it is +0.006
+  (-0.007 … +0.020), no measurable difference. The output says "same conclusion: no": the
+  direction holds at two of the three settings, but the verdict depends on the
+  regularisation, one more reason to read it as weak.
+
+**By scenario.** Each number pools all runs of a method on the test frames carrying the tag.
+There are no intervals, so differences between columns are descriptive only.
+
+- `night` is easy for every method (0.93–0.97), the state-only model included, so it
+  reflects how predictable those three scenes' moves are from speed and yaw rate, not the
+  night picture.
+- `cyclist` shows the largest gap: curated 0.53, random 0.67, state only 0.73.
+- The motion tags partly coincide with the labels by construction, so their numbers say
+  little. `stopped` and `first_in_line` come from the same speed signal as the labels: of 576
+  frames tagged stopped, 554 are labelled stop (344 of 360 for first_in_line), and 0.50 for
+  every method fits predicting stop for all of them and missing the few where the car pulls
+  away. `turning_left` and
+  `turning_right` overlap the `turn` label in the same way.
+- `cut_in` (13 frames), `ego_lane_change` (6) and `hard_braking` (17) are below the 30-frame
+  floor and are reported as too few.
+
+**Limits.**
+
+- **10 scenes.** The result may not generalise; a different set of scenes could change it.
+- **The interval covers subset selection, not scenes.** It measures how much the result
+  moves with *which* 400 frames are drawn. The 20 repeats in a fold share the same two test
+  scenes, and there are only 10 scenes, so scene-to-scene variation is not in the interval.
+- **Few slow-downs.** The fold that tests scene-0916 and scene-1077 has only 3 slow_down test
+  frames, so its slow_down recall rests on 3 frames.
+- **The state-only baseline matches the full model**, so this experiment compares two ways
+  of choosing training data for a model whose picture input added nothing measurable.
+- **Motion tags** (stopped, turning_*) partly coincide with the labels by construction.
+- **Labels** come from a 2 Hz CAN signal over 1.5 s, and left and right turns are merged.
+
+**MLflow.** The experiment `curated-vs-random` holds one parent run per `train-compare` call
+with 1,000 child runs: 100 fits each for random, curated and state only, the three
+ablations, and random and curated at C = 0.1 and C = 10. Each child run logs `method`,
+`seed`, `fold`, `C`, `n_train` and its metrics. The parent run and the registered model
+`next-move` carry the snapshot version, dataset fingerprint (a hash of the frame tokens and
+label version), code fingerprint, git commit, label version and embedder, and the model also
+records its selection method and reason. "Which data trained this model?" is one click. The
+link above is for a local run: MLflow stores everything in a Docker volume on the machine
+that ran it, and rerunning `train-compare` recreates the runs with the same numbers (as the
+second run above did).
+
+![MLflow: the curated-vs-random experiment and the registered next-move model](docs/img/mlflow.png)
+
+*Caption placeholder: the owner adds the screenshot and its caption.*
+
+## VLM tags
+
+Can a small open vision-language model (VLM), running on the laptop's 4 GB GPU, tag the
+pictures as well as the rules? It answers yes or no for the eight tags one picture can show:
+`night`, `rain`, `at_intersection`, `pedestrian_in_path`, `pedestrian_on_crosswalk`,
+`cyclist`, `congestion` and `first_in_line`. Motion tags (stopped, turning, hard braking,
+lane change, cut-in) need speed or several frames, so they are left out.
+
+```bash
+docker compose --profile vlm run --rm vlm scenario-miner vlm-tag   # GPU service, ~2 h for 404 pictures
+docker compose run --rm pipeline scenario-miner vlm-report
+```
+
+`vlm-report` reads the owner's judging files from `.superpowers/` (local, never committed,
+like all nuScenes images and judging sheets). Real output:
+
+```
+model Qwen/Qwen3.5-0.8B@2fc06364 · prompt 83a913fc · 404 front pictures
+agreement with owner on judged rule hits: night 10/10 · rain 10/10 · at_intersection 7/10 · pedestrian_in_path 1/10 · pedestrian_on_crosswalk 0/2 · cyclist 1/1 · congestion 3/3 · first_in_line 0/10
+VLM and rules say the same on: night 313/404 · rain 404/404 · at_intersection 279/404 · pedestrian_in_path 351/404 · pedestrian_on_crosswalk 265/404 · cyclist 362/404 · congestion 378/404 · first_in_line 338/404
+pictures x tags where VLM and rules disagree: 542
+where VLM and rules disagree (owner-judged): rules right 29/40 · VLM right 11/40
+```
+
+**The model.** `Qwen/Qwen3.5-0.8B`, pinned to revision `2fc06364715b967f1860aea9cf38778875588b17`,
+in fp16, in its own GPU-only Compose service built from the same Dockerfile with CUDA torch
+(the main image and CI stay CPU-only). It was chosen by a timed check of three candidates on
+the same 10 pictures:
+
+| Model | Fits in 4 GB as | Peak GPU memory | Seconds per picture | Parseable answers |
+| --- | --- | --- | --- | --- |
+| Qwen/Qwen3.5-0.8B (chosen) | fp16 | 1.87 GiB | 16.8 | 10 / 10 |
+| Qwen/Qwen3-VL-2B-Instruct | 4-bit (fp16 needs 4.26 GB) | 1.91 GiB | 32.7 | 10 / 10 |
+| HuggingFaceTB/SmolVLM-500M-Instruct | fp16 | 1.27 GiB | 13.0 | 0 / 10 (copied the answer template) |
+
+The 0.8B model fits without quantization and is twice as fast as the 2B model; the 2B model
+also gave self-contradictory answers on one picture (congestion and first in line at once).
+One prompt asks all eight questions, each worded like the week 2 rule, and asks for JSON.
+The prompt (hash `83a913fc`) was frozen before the full run and before any judging; a
+changed prompt would be a new version. The full run answered 404 of 404 pictures with 0
+unparseable in 1 h 56 min, and a rerun skips answered pictures. Answers are stored as tags
+with `source = 'vlm'` and version `Qwen/Qwen3.5-0.8B@2fc06364+p83a913fc`; the rule tags are
+untouched.
+
+**Three measurements.** VLM answers are not ground truth; only the owner's judgements are.
+
+1. **Against the week 2 judgements** (line 2). These are the pictures where the rules fired
+   (some under the earlier `rules-v1`), judged by the owner in week 2, so they only measure
+   the precision of rule hits. Where the owner judged most hits wrong (rain 0/10, congestion
+   0/3, at_intersection 1/10), the VLM agrees by saying no. Where the hits were right
+   (first_in_line 10/10, pedestrian_in_path 9/10), it mostly says no and disagrees.
+2. **Overall agreement with the rules** (line 3), on all 404 pictures. No ground truth, so
+   this is agreement only. Rain agrees 404/404 because both say no everywhere.
+3. **Where the VLM and the rules disagree** (line 5). Of 542 (picture, tag) disagreements,
+   40 were sampled, stratified by tag with a fixed seed, and drawn on contact sheets
+   (`scripts/vlm_sheets.py`). The owner judged them blind to which side said yes. Claude
+   (the owner's coding assistant) judged the same 40 blind and independently as a second
+   judge; they agreed on 38 of 38 where both gave a yes/no (Claude answered "can't tell" on
+   2 that the owner marked yes). The owner's answers are final.
+
+| Tag | Disagreements judged | Who said yes | Rules right | VLM right |
+| --- | --- | --- | --- | --- |
+| at_intersection | 6 | rules 3, VLM 3 | 4 | 2 |
+| congestion | 6 | VLM | 6 | 0 |
+| cyclist | 6 | rules | 2 | 4 |
+| first_in_line | 6 | rules | 6 | 0 |
+| night | 6 | VLM | 6 | 0 |
+| pedestrian_in_path | 5 | rules | 3 | 2 |
+| pedestrian_on_crosswalk | 5 | rules | 2 | 3 |
+| rain | 0 | (no disagreements) | – | – |
+| **all** | **40** | | **29** | **11** |
+
+What this shows:
+
+- **The rules were right more often where the two differ: 29 of 40 against 11.**
+- **The VLM over-tags night.** It said yes on 199 of 404 pictures: all 121 pictures of the
+  three night scenes, plus many overcast daytime ones (39 of 41 in scene-0757). All 6 judged
+  night disagreements were daytime pictures it called night.
+- **It rarely says yes to small things.** Pedestrian in path 1, pedestrian on crosswalk 1,
+  cyclist 7 and first in line 1 yes out of 404. Where the rules said first in line and the
+  VLM did not, the rules were right 6 of 6.
+- **It said congestion 26 times where the rules never fire**; all 6 judged were wrong.
+- **Where it beat the rules:** cyclist (4 of 6) and pedestrian on crosswalk (3 of 5), the two
+  tags week 2 could mostly not judge from the picture (9 and 8 of 10 "can't tell").
+
+**Limits.**
+
+- **The 40 disagreements are a biased sample.** They compare the two methods where they
+  differ, not their overall accuracy, and 5–6 pictures per tag is a rough estimate.
+- **A 0.8B model on a 4 GB GPU.** A larger model might do better; on this GPU the 2B model
+  needed 4-bit and twice the time per picture. With the frozen template, the smallest
+  candidate (SmolVLM-500M) could not answer at all.
+- **The week 2 judgements only measure precision of rule hits**, never what the rules miss.
+
 ## Architecture
 
 ```
@@ -242,6 +494,10 @@ CAM_FRONT images ───┘
 drops.toml ──▶ Prefect flow process_drop: ingest → index → tag → near-duplicates → snapshot
                  each task: 3 retries, backoff 5 / 10 / 20 s; retries exhausted ──▶ alert webhook
 pipeline ──▶ toxiproxy ──▶ PostgreSQL     (the outage switch; api and ui connect directly)
+
+front frames + CAN labels ──▶ Prefect flow train_compare: curated vs random ──▶ MLflow runs
+                                                       final model ──▶ MLflow registry (next-move)
+front keyframes ──▶ vlm service (GPU, pinned VLM) ──▶ tags (source = 'vlm') ──▶ vlm-report
 ```
 
 | Piece | Choice | Why |
@@ -256,7 +512,10 @@ pipeline ──▶ toxiproxy ──▶ PostgreSQL     (the outage switch; api an
 | Orchestration | Prefect 3 with its server and dashboard | Retries with backoff, failure hooks and run history built in; lighter than Airflow for one machine |
 | Dataset versions | Own snapshot tables in Postgres + JSON manifest | The dataset is rows, not files, so it is versioned where it lives (DVC would version dumps) |
 | Fault injection | toxiproxy between the pipeline and Postgres | A real refused connection, not an exception raised in our own code |
-| Runtime | Docker Compose | `db`, `api`, `ui`, `prefect-server`, `toxiproxy`, `alert-inbox`, the `pipeline` runner and an optional Jupyter `notebook` service |
+| Experiment tracking | MLflow 3.18.1 server (SQLite + file artifacts in a volume) and its model registry | Every fit and the registered model name their snapshot and data fingerprint; local, no outside account |
+| Next-move model | scikit-learn logistic regression | Small, fast on CPU, easy to explain; fixed settings, no tuning |
+| VLM | Qwen3.5-0.8B pinned to a revision, in its own CUDA image | Fits a 4 GB laptop GPU; no picture leaves the machine; the main image and CI stay CPU-only |
+| Runtime | Docker Compose | `db`, `api`, `ui`, `prefect-server`, `toxiproxy`, `alert-inbox`, `mlflow`, the `pipeline` runner, the GPU `vlm` service (profile `vlm`) and an optional Jupyter `notebook` service |
 
 Ingest is idempotent, and `index` only embeds frames that have no vector yet. The reasoning
 behind each choice, with alternatives and trade-offs, is in
@@ -328,7 +587,9 @@ open http://localhost:8888 and the
 CLI: `scenario-miner ingest`, `scenario-miner index [--reindex] [--batch-size N]`,
 `scenario-miner tag`, `scenario-miner serve`; for the pipeline, `run-drop <drop>
 [--inject-outage short|permanent]`, `demo [--inject-outage]`, `snapshots`, `verify <version>`,
-`export-snapshot <version>` and `reset-demo --yes`.
+`export-snapshot <version>` and `reset-demo --yes`; for week 4, `embed-training-frames`,
+`label-report`, `train-compare [--budget 400 --seeds 20]` (the defaults are the
+pre-registered values), `vlm-tag` (in the `vlm` service) and `vlm-report`.
 
 ## Search quality
 
@@ -522,6 +783,7 @@ The table shows the owner's final answers.
 docker compose run --rm api pytest    # real PostgreSQL + pgvector, HashEmbedder
 docker compose run --rm api ruff check .
 docker compose run --rm api pytest -m clip   # optional: needs the real CLIP weights
+docker compose run --rm api pytest -m training   # train-compare end to end on fixture data
 ```
 
 Tests run against a real PostgreSQL with pgvector (a `scenario_miner_test` database on the
@@ -535,7 +797,11 @@ in-process TCP forwarder (real refused connections, no toxiproxy needed) with tw
 attempts and a recovery, and a run that exhausts its retries and sends exactly one alert to a
 local test receiver. The same step verifies both snapshots the flow made. `verify` is also
 tested on its own, including refusals when code, rules, inputs (a non-front camera image
-included) or tags change.
+included) or tags change. Another CI step runs `train-compare` end to end on the synthetic
+data with a tiny budget, 2 folds and MLflow writing to a temporary local store
+(`pytest -m training`). The VLM needs a GPU, so CI tests its parsing, storage and report
+with a fake model; the real model and the real comparison run only locally, and their
+recorded output is above.
 
 ## Roadmap
 
@@ -546,8 +812,9 @@ included) or tags change.
 - [x] **Week 3:** Prefect pipeline over data drops (ingest → index → tag → near-duplicates →
   snapshot) with retries, fault injection and alerts; verifiable dataset snapshots;
   embedding cache; near-duplicates marked at an owner-judged cut-off; pipeline in CI
-- [ ] **Week 4:** curated vs random training data at equal size, VLM tags measured against
-  the rule tags, results write-up
+- [x] **Week 4:** curated vs random training data at equal size (pre-registered, Prefect
+  flow, MLflow tracking and model registry), a local VLM's tags measured against the rule
+  tags and owner judgements, results write-up
 
 ## Data license
 
