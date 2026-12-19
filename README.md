@@ -16,7 +16,7 @@ reports how those situations are spread over the data. New recordings go through
 orchestrated pipeline with retries and alerts, and every dataset version is a snapshot that
 can rebuild its own results. Last, it tests whether curated training data beats random
 data for a small driving model (every fit tracked in MLflow), and measures a local
-vision-language model's tags against the rules and the owner's judgements.
+vision-language model's tags against the rules and my own judgements.
 
 ## Results at a glance
 
@@ -26,11 +26,11 @@ each links to the section with the full output and its limits.
 | Area | Result |
 | --- | --- |
 | [Search](#search-quality) | CLIP text search over every camera frame. Scene-level concepts work (construction, trucks, parking lots: 5 / 5 relevant in the top 5); small objects and actions do not ("a cyclist riding a bicycle": 0 / 5), which is why the tags below exist. |
-| [Scenario tags](#scenario-tags) | 14 tags computed from the HD map, CAN bus and 3D boxes. The owner judged 125 hits by eye: of the tags with 9–10 judged hits, six were right on 9 / 10 or better, four broken rules were found and fixed (`cut_in` was right on only 2 of 18), and `at_intersection` (1 / 10) is a documented limit. |
+| [Scenario tags](#scenario-tags) | 14 tags computed from the HD map, CAN bus and 3D boxes. I judged 125 hits by eye: of the tags with 9–10 judged hits, six were right on 9 / 10 or better, four broken rules were found and fixed (`cut_in` was right on only 2 of 18), and `at_intersection` (1 / 10) is a documented limit. |
 | [Pipeline](#pipeline-demo) | One Prefect command processes two data drops with a real database outage injected: two failed attempts, success on the third, an alert when retries run out. Each drop saves a snapshot that `verify` rebuilds exactly (705 / 705 tags). |
-| [Near-duplicates](#near-duplicates) | Cut-off 0.99, chosen from 40 owner-judged frame pairs; no band met the rule fixed in advance, so the cautious setting won. |
+| [Near-duplicates](#near-duplicates) | Cut-off 0.99, chosen from 40 frame pairs I judged by eye; no band met the rule fixed in advance, so the cautious setting won. |
 | [Training data](#training-data-experiment) | Pre-registered curated vs random training data (5 scene folds × 20 seeds): random 0.60, curated 0.58 balanced accuracy, difference −0.022 (95% interval −0.039 … −0.006), so **random was better at this data size**. Speed and turn rate alone scored 0.61: the picture added nothing measurable. |
-| [VLM tags](#vlm-tags) | A local 0.8B vision-language model on a 4 GB GPU tagged all 404 front pictures. On 40 owner-judged pictures where it and the rules disagree, the **rules were right 29 times and the VLM 11**. |
+| [VLM tags](#vlm-tags) | A local 0.8B vision-language model on a 4 GB GPU tagged all 404 front pictures. On 40 pictures where it and the rules disagree, judged by me, the **rules were right 29 times and the VLM 11**. |
 | MLOps | Every fit is tracked in MLflow; the registered model records its snapshot, its exact 400 training frames, its seed and code fingerprints. CI runs the unit tests, the pipeline with an outage, and the training flow on small test data. |
 
 ![Search UI: the query "construction zone" returns five frames of scene-0061, each with its camera, CLIP score, scenario tags and object counts](docs/img/search-ui.png)
@@ -247,7 +247,7 @@ output as above.
   run. In the demo, drop 1 is rerun after drop 2, and the latest snapshot that covers it is
   v2 (which contains drops 1 and 2), so the truthful line says v2. No new snapshot is made
   either way.
-- **Near-duplicate cut-off 0.99**, chosen by the owner after judging pairs by eye; no
+- **Near-duplicate cut-off 0.99**, chosen after I judged pairs by eye; no
   similarity band met the planned 90% rule (see [Near-duplicates](#near-duplicates)).
 
 ## Training data experiment
@@ -437,15 +437,15 @@ docker compose --profile vlm run --rm vlm scenario-miner vlm-tag   # GPU service
 docker compose run --rm pipeline scenario-miner vlm-report
 ```
 
-`vlm-report` reads the owner's judging files from `.superpowers/` (local, never committed,
+`vlm-report` reads my judging files from `.superpowers/` (local, never committed,
 like all nuScenes images and judging sheets). Real output:
 
 ```
 model Qwen/Qwen3.5-0.8B@2fc06364 · prompt 83a913fc · 404 front pictures
-agreement with owner on judged rule hits: night 10/10 · rain 10/10 · at_intersection 7/10 · pedestrian_in_path 1/10 · pedestrian_on_crosswalk 0/2 · cyclist 1/1 · congestion 3/3 · first_in_line 0/10
+agreement with human judgements on rule hits: night 10/10 · rain 10/10 · at_intersection 7/10 · pedestrian_in_path 1/10 · pedestrian_on_crosswalk 0/2 · cyclist 1/1 · congestion 3/3 · first_in_line 0/10
 VLM and rules say the same on: night 313/404 · rain 404/404 · at_intersection 279/404 · pedestrian_in_path 351/404 · pedestrian_on_crosswalk 265/404 · cyclist 362/404 · congestion 378/404 · first_in_line 338/404
 pictures x tags where VLM and rules disagree: 542
-where VLM and rules disagree (owner-judged): rules right 29/40 · VLM right 11/40
+where VLM and rules disagree (human-judged): rules right 29/40 · VLM right 11/40
 ```
 
 **The model.** `Qwen/Qwen3.5-0.8B`, pinned to revision `2fc06364715b967f1860aea9cf38778875588b17`,
@@ -468,21 +468,21 @@ unparseable in 1 h 56 min, and a rerun skips answered pictures. Answers are stor
 with `source = 'vlm'` and version `Qwen/Qwen3.5-0.8B@2fc06364+p83a913fc`; the rule tags are
 untouched.
 
-**Three measurements.** VLM answers are not ground truth; only the owner's judgements are.
+**Three measurements.** VLM answers are not ground truth; my judgements by eye are the reference.
 
 1. **Against the week 2 judgements** (line 2). These are the pictures where the rules fired
-   (some under the earlier `rules-v1`), judged by the owner in week 2, so they only measure
-   the precision of rule hits. Where the owner judged most hits wrong (rain 0/10, congestion
+   (some under the earlier `rules-v1`), which I judged in week 2, so they only measure
+   the precision of rule hits. Where I judged most hits wrong (rain 0/10, congestion
    0/3, at_intersection 1/10), the VLM agrees by saying no. Where the hits were right
    (first_in_line 10/10, pedestrian_in_path 9/10), it mostly says no and disagrees.
 2. **Overall agreement with the rules** (line 3), on all 404 pictures. No ground truth, so
    this is agreement only. Rain agrees 404/404 because both say no everywhere.
 3. **Where the VLM and the rules disagree** (line 5). Of 542 (picture, tag) disagreements,
    40 were sampled, stratified by tag with a fixed seed, and drawn on contact sheets
-   (`scripts/vlm_sheets.py`). The owner judged them blind to which side said yes. Claude
-   (the owner's coding assistant) judged the same 40 blind and independently as a second
-   judge; they agreed on 38 of 38 where both gave a yes/no (Claude answered "can't tell" on
-   2 that the owner marked yes). The owner's answers are final.
+   (`scripts/vlm_sheets.py`). I judged them blind to which side said yes. An AI model
+   (Claude) judged the same 40 blind and independently as a second judge; we agreed on 38
+   of 38 where both gave a yes/no (the model answered "can't tell" on 2 that I marked yes).
+   My answers are final.
 
 | Tag | Disagreements judged | Who said yes | Rules right | VLM right |
 | --- | --- | --- | --- | --- |
@@ -637,7 +637,7 @@ pre-registered values), `vlm-tag` (in the `vlm` service) and `vlm-report`.
 ## Search quality
 
 A small qualitative check on nuScenes mini: 8 queries, `channel=CAM_FRONT`, top 5 hits
-each (40 hits), every hit judged by eye from the camera image by the project owner. The
+each (40 hits), every hit judged by eye from the camera image by me. The
 night query got two answers per hit. This is a sanity check on a small sample, not a
 benchmark.
 
@@ -691,20 +691,19 @@ numbers that fired it.
 
 **How precision was measured.** `scripts/contact_sheets.py` draws up to 10 random hits per
 tag (all 18 for `cut_in`) as labelled front-camera images; the sheets are generated locally
-and stay out of git (nuScenes images are CC BY-NC-SA), only the numbers are committed. The
-project owner judged all 125 hits by eye: right, wrong, or "can't tell from the image"
-(left out). An AI model judged the same hits as a second judge. For 13 of the 14 tags it
-judged blind, without seeing the owner's answers; on those, where both gave a yes/no answer,
-they agreed on 71 of 85 (84%) before any discussion. For `at_intersection` the model saw the
-owner's first answers before judging, so those pairs are not independent (2 of 9 agreed;
-73 of 94 over all 14 tags). The owner then re-checked every disagreement; the table shows
-the owner's final labels, which are the owner's own judgement. The CAN-based tags (stopped,
+and stay out of git (nuScenes images are CC BY-NC-SA), only the numbers are committed. I
+judged all 125 hits by eye: right, wrong, or "can't tell from the image" (left out). An AI
+model judged the same hits as a second judge. For 13 of the 14 tags it judged blind, without
+seeing my answers; on those, where both gave a yes/no answer, we agreed on 71 of 85 (84%)
+before any discussion. For `at_intersection` the model saw my first answers before judging,
+so those pairs are not independent (2 of 9 agreed; 73 of 94 over all 14 tags). I then
+re-checked every disagreement; the table shows my final labels. The CAN-based tags (stopped,
 turning, hard braking) were judged from camera images, which cannot show a speed, yaw rate
 or deceleration: for them "correct" means the images are consistent with the tag. Samples
 are small, so read each number as a rough estimate. Recall is not measured (there is no
 ground truth for what the rules miss).
 
-| Tag | What it means | Hits on mini (of 404) | Judged correct (owner) |
+| Tag | What it means | Hits on mini (of 404) | Judged correct |
 | --- | --- | --- | --- |
 | at_intersection | ego near or in a junction (see below) | 128 | 1 / 10 |
 | pedestrian_in_path | pedestrian ahead of our bumper, within 20 m, ±2.5 m | 52 | 9 / 10 (fixed, see below) |
@@ -763,7 +762,7 @@ tags with no hits, `rain` and `congestion`, and draws the similarity histogram):
   keyframes from the same camera, the cosine similarity has median 0.933, 90th percentile
   0.987 and 99th percentile 0.996, and 913 pairs (39%) are above 0.95. The coverage report
   still counts pairs above 0.95 as a fixed reference line (week 2's provisional value), but
-  frames are **marked** as near-duplicates at **0.99**, the owner-judged cut-off (see
+  frames are **marked** as near-duplicates at **0.99**, the cut-off chosen by eye (see
   [Near-duplicates](#near-duplicates)); 170 pairs (7%) are at or above 0.99. The
   distribution fits the top 5 search hits often being one scene.
 - **Tags are concentrated in a few scenes:** all 16 `turning_right` hits come from one car
@@ -792,11 +791,11 @@ Hiding near-duplicates therefore thins out standstills; it does not stop one sce
 filling the top 5 of a search, which needs per-scene result diversity (future work).
 
 **How the cut-off was chosen.** `scripts/near_dup_sheets.py` drew 8 random consecutive pairs
-per similarity band as side-by-side images (kept local, like all nuScenes images). The owner
+per similarity band as side-by-side images (kept local, like all nuScenes images). I
 judged each pair: does frame B show anything new compared with A? The rule set in advance:
 the cut-off is the lowest band edge from which every band has at least 90% "nothing new".
 
-| Similarity band | "Nothing new" (owner) |
+| Similarity band | "Nothing new" |
 | --- | --- |
 | 0.90–0.93 | 2 / 7 (1 can't tell) |
 | 0.93–0.95 | 6 / 8 |
@@ -804,8 +803,8 @@ the cut-off is the lowest band edge from which every band has at least 90% "noth
 | 0.97–0.99 | 5 / 8 |
 | 0.99–1.00 | 7 / 8 |
 
-**No band met the 90% rule.** The owner chose the closest band, 0.99 and above, at 7 / 8
-(88%). This is recorded as the owner's choice, not as the rule's result. The honest finding
+**No band met the 90% rule.** I chose the closest band, 0.99 and above, at 7 / 8
+(88%). This is my choice, not the rule's result. The honest finding
 is that whole-image CLIP similarity is a **weak near-duplicate signal**: the shares do not
 rise steadily with similarity (5 / 8 at 0.97–0.99, lower than 7 / 8 at 0.95–0.97). The
 likely reason is the one search showed in week 1: a small change, such as a pedestrian
@@ -813,12 +812,12 @@ stepping out, barely moves a vector that describes the whole frame. Eight pairs 
 also a small sample, so each share is a rough estimate.
 
 An AI model judged the same 40 pairs blind as a second judge. On the first pass they agreed
-on 25 of 40: the owner had counted any visible change as "something changed", while the
-model asked whether B adds anything for training. The owner then re-judged every pair with
-the training question. Most of the owner's changes moved to the model's answer, but not all:
-at least 4 pairs that both had first called "something changed" became "nothing new" for
-the owner while the model kept "something changed". Agreement went from 25 of 40 to 32 of 39.
-The table shows the owner's final answers.
+on 25 of 40: I had counted any visible change as "something changed", while the model
+asked whether B adds anything for training. I then re-judged every pair with the training
+question. Most of my changes moved to the model's answer, but not all: at least 4 pairs that
+we had both first called "something changed" became "nothing new" for me while the model
+kept "something changed". Agreement went from 25 of 40 to 32 of 39. The table shows my
+final answers.
 
 ## Tests
 
@@ -850,14 +849,14 @@ recorded output is above.
 
 - [x] **Week 1:** ingest, CLIP frame embeddings, text search API, Docker Compose, CI
 - [x] **Week 2:** scenario taxonomy and 14 rule-based tags from HD map + CAN bus + 3D boxes,
-  owner-judged precision, coverage and redundancy report, tag filters in search, Streamlit
+  precision judged by eye, coverage and redundancy report, tag filters in search, Streamlit
   UI
 - [x] **Week 3:** Prefect pipeline over data drops (ingest → index → tag → near-duplicates →
   snapshot) with retries, fault injection and alerts; verifiable dataset snapshots;
-  embedding cache; near-duplicates marked at an owner-judged cut-off; pipeline in CI
+  embedding cache; near-duplicates marked at a cut-off chosen by eye; pipeline in CI
 - [x] **Week 4:** curated vs random training data at equal size (pre-registered, Prefect
   flow, MLflow tracking and model registry), a local VLM's tags measured against the rule
-  tags and owner judgements, results write-up
+  tags and my judgements, results write-up
 
 ## Data license
 

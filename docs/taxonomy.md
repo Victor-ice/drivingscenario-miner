@@ -15,14 +15,13 @@ congestion 3 (the others were unchanged).
 ## How precision was measured
 
 `scripts/contact_sheets.py` drew up to 10 random hits per tag (all 18 for `cut_in`) as
-labelled CAM_FRONT images, with an earlier image for motion tags; 125 hits in all. The owner
+labelled CAM_FRONT images, with an earlier image for motion tags; 125 hits in all. I
 judged each one by eye as `y` (right), `n` (wrong) or `?` (cannot tell from the image).
 Precision is `y / (y + n)`; `?` is left out. An AI model judged the same hits as a second
-judge, blind (without seeing the owner's answers) for 13 of the 14 tags: on those 13, where
-both gave y/n, they agreed independently on 71 of 85 (84%). For `at_intersection` the model
-saw the owner's first answers before judging, so those pairs are not independent (2 of 9
-agreed; 73 of 94 over all 14 tags). The owner re-checked every disagreement, and the numbers
-below are the owner's final labels, which are the owner's own judgement. Samples are small
+judge, blind (without seeing my answers) for 13 of the 14 tags: on those 13, where both gave
+y/n, we agreed independently on 71 of 85 (84%). For `at_intersection` the model saw my first
+answers before judging, so those pairs are not independent (2 of 9 agreed; 73 of 94 over all
+14 tags). I re-checked every disagreement, and the numbers below are my final labels. Samples are small
 (1 to 18 judged hits per tag), so each precision is a rough estimate, not a measurement to
 two decimals.
 
@@ -32,13 +31,13 @@ from the image at the sample and one about 1 s earlier. An image cannot show a s
 correct" means "the images are consistent with the tag", a plausibility check.
 
 Four tags were then changed once each (one threshold or one added condition), because their
-wrong hits shared a cause visible in the `detail` numbers. `rules-v1` is the rule set the
-owner judged; `rules-v2`, the current version stamped on every tag row, is the rule set after
+wrong hits shared a cause visible in the `detail` numbers. `rules-v1` is the rule set I
+judged; `rules-v2`, the current version stamped on every tag row, is the rule set after
 these four fixes. Precision was **not** re-judged
 after a fix; each fix is described by what it does to the judged sample ("removes k of the n
 wrong hits, keeps j of the y hits").
 
-| Tag | Judged correct (owner) | Skipped `?` | Fix after judging | Hits on mini before -> after |
+| Tag | Judged correct | Skipped `?` | Fix after judging | Hits on mini before -> after |
 | --- | --- | --- | --- | --- |
 | at_intersection | 1/10 | 0 | none (no shared cause found) | 128 |
 | pedestrian_in_path | 9/10 | 0 | corridor starts at x >= 3.5 m | 53 -> 52 |
@@ -77,7 +76,7 @@ wrong hits, keeps j of the y hits").
   and singapore-queenstown, so the flag alone means "on a road" there; hence the lane
   connector requirement. Waiting on the approach lane before a junction is not
   `at_intersection` (that is `first_in_line`'s job).
-- Measured precision: 1/10 judged correct by the owner. 6 of the 9 wrong hits are one
+- Measured precision: 1/10 judged correct by me. 6 of the 9 wrong hits are one
   position in scene-1100: the ego stands still (speed 0) at the mouth of a junction, which
   the map already counts as inside the intersection segment and on lane connectors; the
   other wrong hits (scene-0103, -0796, -0916) are moving at 3.4-11.8 m/s. No number in the
@@ -96,7 +95,7 @@ wrong hits, keeps j of the y hits").
 - Data: 3D annotations, ego pose.
 - Known limits: path is a straight corridor, not the lane or the planned route; on a curve
   or a wide road it can miss or over-include.
-- Measured precision: 9/10 judged correct by the owner. The wrong hit was a pedestrian at
+- Measured precision: 9/10 judged correct by me. The wrong hit was a pedestrian at
   x = 0.38 m, y = 2.39 m: beside the car, not ahead of it (the corridor started at the rear
   axle). Adjusted once: the corridor now starts at x = 3.5 m (was any x > 0). On the judged
   sample this removes the 1 wrong hit and keeps all 9 correct ones (their nearest
@@ -108,7 +107,7 @@ wrong hits, keeps j of the y hits").
 - Data: 3D annotations, map expansion (ped_crossing).
 - Known limits: box centre only; no check that the pedestrian is crossing rather than
   standing; annotation or map offsets of a metre can flip it.
-- Measured precision: 2/2 judged correct by the owner; 8 of the 10 sampled hits were
+- Measured precision: 2/2 judged correct by me; 8 of the 10 sampled hits were
   skipped (`?`) as not decidable from the CAM_FRONT image (the rule looks 30 m in every
   direction, the image only forward), so this rests on 2 hits.
 
@@ -118,7 +117,7 @@ wrong hits, keeps j of the y hits").
 - Data: 3D annotations.
 - Known limits: ridden motorcycles also carry `cycle.with_rider`; they are excluded here
   (they count as motor vehicles). Anyone pushing a bike is not counted.
-- Measured precision: 1/1 judged correct by the owner; 9 of 10 sampled hits were skipped
+- Measured precision: 1/1 judged correct by me; 9 of 10 sampled hits were skipped
   (`?`) as not decidable from the CAM_FRONT image (the rule looks 30 m in every direction).
   One judged hit is not enough to call it measured.
 
@@ -127,7 +126,7 @@ wrong hits, keeps j of the y hits").
 - Rule: speed < 0.5 m/s.
 - Data: CAN `vehicle_speed` (km/h, divided by 3.6).
 - Known limits: needs CAN data; the image cannot prove it. Says nothing about why it stopped.
-- Measured precision: 9/9 judged correct by the owner (1 skipped), comparing with the image
+- Measured precision: 9/9 judged correct by me (1 skipped), comparing with the image
   1 s earlier.
 
 ### turning_left / turning_right
@@ -138,7 +137,7 @@ wrong hits, keeps j of the y hits").
 - Known limits: also fires on a gentle curve or a lane shift, not only junction turns; the
   image cannot prove it.
 - Measured precision: turning_left 10/10, turning_right 9/9 (1 skipped) judged correct by
-  the owner. All 16 turning_right hits are in one scene (scene-0916, a car park).
+  me. All 16 turning_right hits are in one scene (scene-0916, a car park).
 
 ### hard_braking
 - Meaning: the ego brakes hard.
@@ -147,7 +146,7 @@ wrong hits, keeps j of the y hits").
 - Data: CAN `longitudinal_accel` (m/s^2), `brake` pedal.
 - Known limits: only 3 samples on mini reach -3.0 m/s^2 (all around -3.0 to -3.05); the
   threshold is deliberately not lowered to get more hits. The image cannot prove it.
-- Measured precision: 3/3 judged correct by the owner (all 3 hits, all in scene-0103).
+- Measured precision: 3/3 judged correct by me (all 3 hits, all in scene-0103).
 
 ### rain
 - Meaning: it is raining.
@@ -158,7 +157,7 @@ wrong hits, keeps j of the y hits").
 - Known limits: description-based, so every sample of a scene gets the tag even if the
   rain pauses. No mini scene describes falling rain, so the tag has 0 hits on mini: a data
   limit, not a bug.
-- Measured precision: 0/10 judged correct by the owner. Every hit was scene-1094, described
+- Measured precision: 0/10 judged correct by me. Every hit was scene-1094, described
   "Night, after rain": the road is wet but it is not raining. Adjusted once: "after rain" no
   longer counts (was: any word starting with "rain"). This removes all 10 wrong judged hits;
   on mini 40 -> 0 hits.
@@ -171,7 +170,7 @@ wrong hits, keeps j of the y hits").
 - Data: map expansion (lane, connectivity), ego pose, CAN turn signals.
 - Known limits: needs the ego to be in a lane in both samples (not in a junction or car park);
   only 1 hit on mini.
-- Measured precision: 1/1 judged correct by the owner (the only hit).
+- Measured precision: 1/1 judged correct by me (the only hit).
 
 ### cut_in
 - Meaning: another vehicle moves into the ego's lane ahead.
@@ -183,7 +182,7 @@ wrong hits, keeps j of the y hits").
 - Known limits: a vehicle that cuts in at a sharp angle (more than 30 deg off our heading
   at the moment it reaches our lane) is missed. Only 2 hits remain on mini, both from one
   car in scene-0103.
-- Measured precision: 2/18 judged correct by the owner (all 18 hits judged). The 16 wrong
+- Measured precision: 2/18 judged correct by me (all 18 hits judged). The 16 wrong
   hits were crossing or oncoming traffic passing through our lane ahead, with headings 42 to
   156 deg off ours (lateral_from 5.4-28.3 m); the 2 correct ones were a car pulling out in
   front of us at 27 and 18 deg. Adjusted once: a heading check was added (vehicle heading
@@ -204,7 +203,7 @@ wrong hits, keeps j of the y hits").
   ahead of the car". Our car stopped second in a queue never occurs on mini, so the queue
   check is covered by unit tests only. The stop line is located by its centroid. Any stop
   line type counts; traffic-light state is unknown.
-- Measured precision: 10/10 judged correct by the owner. This confirms the map + CAN part
+- Measured precision: 10/10 judged correct by me. This confirms the map + CAN part
   (stopped at a stop line); it says nothing about the "no vehicle in between" part, which
   never had a case to decide.
 
@@ -217,7 +216,7 @@ wrong hits, keeps j of the y hits").
 - Known limits: the "no stop line ahead" test reuses the |y| <= 3 m lateral limit of
   `first_in_line`. No mini sample has slow traffic queued ahead of us, so the tag has 0
   hits on mini.
-- Measured precision: 0/3 judged correct by the owner. All three hits (scene-1100, ego
+- Measured precision: 0/3 judged correct by me. All three hits (scene-1100, ego
   stopped at a junction) counted oncoming cars (headings -153 to -158 deg off ours), two of
   them beside the ego (x = 0.19 and 1.04 m). Adjusted once: count only vehicles ahead of our
   front bumper going our way (x >= 3.5 m and heading within 30 deg; before, any x > 0 and
@@ -232,7 +231,7 @@ wrong hits, keeps j of the y hits").
   except 13 lit-street samples of scene-1094 at 93.4-102.7; day samples are at least 93.2),
   so the margin is thin and may not carry to other data. Tunnels or heavy overcast can
   trigger it.
-- Measured precision: 10/10 judged correct by the owner.
+- Measured precision: 10/10 judged correct by me.
 
 ## What the data cannot support
 
@@ -240,5 +239,5 @@ wrong hits, keeps j of the y hits").
   told from "waiting in a queue".
 - Rain: the only mini scene that mentions rain is "after rain" (wet road, not raining), so
   there is nothing to test a rain rule against; the rule has 0 hits on mini.
-- Recall: there is no ground truth for what the tags missed. Owner review measures precision
+- Recall: there is no ground truth for what the tags missed. Judging by eye measures precision
   (how many tagged samples are right), not recall.

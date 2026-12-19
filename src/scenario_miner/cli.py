@@ -516,13 +516,13 @@ def vlm_report_cmd(
         str | None, typer.Option(help="VLM version (default: built from the settings)")
     ] = None,
     judging: Annotated[
-        Path, typer.Option(help="The owner's judging of VLM/rule disagreements")
+        Path, typer.Option(help="Human judging of VLM/rule disagreements")
     ] = Path(".superpowers/vlm-check/judging.md"),
     week2_judging: Annotated[
-        Path, typer.Option(help="The owner's week 2 judgements of rule hits")
+        Path, typer.Option(help="Human week 2 judgements of rule hits")
     ] = Path(".superpowers/tag-check/judging.md"),
 ) -> None:
-    """Report the VLM's tags against the owner's judgements and against the rules."""
+    """Report the VLM's tags against human judgements and against the rules."""
     from scenario_miner import vlm_report as r
     from scenario_miner.vlm import VISUAL_TAGS
 
@@ -539,14 +539,14 @@ def vlm_report_cmd(
         excluded: dict[str, int] = {}
         agree = r.agreement_with_owner(engine, version, r.parse_judging(week2_judging), excluded)
         parts = [f"{t} {agree[t][0]}/{agree[t][1]}" for t in VISUAL_TAGS if t in agree]
-        typer.echo("agreement with owner on judged rule hits: " + " · ".join(parts))
+        typer.echo("agreement with human judgements on rule hits: " + " · ".join(parts))
         if excluded:
             typer.echo(
                 "  not counted (no usable VLM answer): "
                 + ", ".join(f"{t} {n}" for t, n in excluded.items())
             )
     else:
-        typer.echo(f"agreement with owner: no judging file at {week2_judging}")
+        typer.echo(f"agreement with human judgements: no judging file at {week2_judging}")
     overall = r.overall_agreement(engine, version)
     typer.echo(
         "VLM and rules say the same on: "
@@ -562,7 +562,7 @@ def vlm_report_cmd(
         )
         if n:
             typer.echo(
-                "where VLM and rules disagree (owner-judged): "
+                "where VLM and rules disagree (human-judged): "
                 f"rules right {rules_right}/{n} · VLM right {vlm_right}/{n}"
             )
         else:
