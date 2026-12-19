@@ -573,13 +573,26 @@ Measured on the owner's laptop: the VLM on its GTX 1650 Ti (4 GB) on 2026-12-17,
 training comparison on the CPU on 2026-12-19. `train-compare` took 2 min 19 s wall clock,
 including container start, for 1,000 fits plus the final model. A second run in a new
 process printed every number identically; only the registered version differed (v2,
-because v1 already existed).
+because v1 already existed). After the final model's training frames and the training-code
+fingerprint were added to the MLflow records (same day), MLflow was emptied and both runs
+repeated: every printed number was the same again, and the registry again got v1 and v2.
 
 ### MLflow for experiment tracking and the model registry
 - **Decision:** an MLflow server in Docker Compose (http://localhost:5000). Every training
-  fit is a run that records the snapshot version, dataset fingerprint, code fingerprint,
-  label version, selection method, seed and fold. The final model is registered as
-  `next-move` with the snapshot version in its tags.
+  fit is a child run that records its method, seed, fold, C and training size as params and
+  carries the parent run's lineage tags: snapshot version, dataset fingerprint, code
+  fingerprint, training-code fingerprint, label version, git commit and embedder. The final
+  model is registered as `next-move` with the same tags plus its selection method, seed and
+  reason, and its run stores the exact training frames.
+- **What each fingerprint covers:** the dataset fingerprint hashes the frame tokens (and
+  label version) of the snapshot's whole training pool, the 2,222 frames every subset is
+  drawn from, not one subset. The final model's 400 frame tokens are logged as
+  `training_frames.json` on the run that registers it, with the method and seed (also
+  params `final_method` and `final_seed`) and a `training_frames_fingerprint` tag on the
+  model version. The code fingerprint is week 3's hash of the week 1–3 dataset code (the
+  files a snapshot fingerprints); `training_code_fingerprint` hashes the week 4 training
+  code (labels.py, selection.py, experiment.py, training_flow.py, tracking.py). It is kept
+  separate so that week 3's snapshots and `verify` are unaffected.
 - **Why, over results as files only:** files would work, but nothing in them answers
   "which data trained this model?" without opening them by hand, and they cover none of
   the posting's "experiment tracking / model registry" line, the one part of the MLOps
@@ -591,14 +604,17 @@ because v1 already existed).
   page is what an interviewer clicks.
 - **Measured:** experiment `curated-vs-random`, one parent run per `train-compare` call with
   1,000 child runs (100 fits each for random, curated and state only, the three ablations,
-  and random and curated at C = 0.1 and C = 10). The parent run and the registered model
-  carry snapshot version 2, dataset fingerprint `126ab73b…`, label version `next-move-v1`,
-  code fingerprint `213165dc…`, git commit and embedder. `next-move` v1 records selection
-  method `random` and reason "random better: 95% interval of curated - random (-0.039,
-  -0.006) excludes 0". v2 is the same model from the reproducibility rerun.
-- **Say it:** "Every model in the registry carries the snapshot version and a fingerprint
-  of its training frames. The registered model even records why it was trained on random
-  frames: the interval excluded zero."
+  and random and curated at C = 0.1 and C = 10). The parent run, all 1,000 child runs and
+  the registered model carry snapshot version 2, dataset fingerprint `126ab73b…`, label
+  version `next-move-v1`, code fingerprint `213165dc…`, training-code fingerprint
+  `fffb63c0…`, git commit and embedder. `next-move` v1 records selection method `random`,
+  seed 0, 400 frames (training-frames fingerprint `b354defc…`) and reason "random better:
+  95% interval of curated - random (-0.039, -0.006) excludes 0". v2 comes from the
+  reproducibility rerun.
+- **Say it:** "Every model in the registry carries the snapshot version, a fingerprint of
+  the frame pool it was drawn from and of the code, and its run lists the exact 400 frames
+  it was trained on, with the seed. The registered model even records why it was trained on
+  random frames: the interval excluded zero."
 
 ### The model predicts the car's next move, labelled from the CAN bus
 - **Decision:** from one front-camera picture (its CLIP vector) plus the car's current
@@ -698,7 +714,7 @@ because v1 already existed).
   varied frames of the common moves.
 - **Say it:** "My curation rule is what a curation team does, and on this data it lost to
   random by 0.022. The ablation says the balancing step cost the most; my next test would
-  be balancing without class weights, or class weights without balancing."
+  be balancing without class weights."
 
 ### Scene-level folds and paired differences
 - **Decision:** train and test never share a scene; curated and random are compared on the
@@ -784,9 +800,10 @@ because v1 already existed).
     6, first_in_line 6/0 of 6, night 6/0 of 6, pedestrian_in_path 3/2 of 5,
     pedestrian_on_crosswalk 2/3 of 5.
   - The VLM over-tags night (199/404: all 121 night-scene pictures plus many daytime
-    ones, 39 of 41 in scene-0757) and rarely says yes to pedestrians, cyclists or
+    ones, 39 of 41 in scene-0757, which is not one of the three night scenes: only their
+    nuScenes descriptions say "Night") and rarely says yes to pedestrians, cyclists or
     first in line.
 - **Say it:** "Where the VLM and the rules disagreed, the owner sided with the rules 29
-  times out of 40. The 0.8B model calls daytime pictures night and almost never sees
-  pedestrians, though it beat the rules on cyclists, 4 of 6. It stays a measured second
+  times out of 40. The 0.8B model calls daytime pictures night (all 6 judged night
+  disagreements, and most of the daytime scene-0757) and almost never sees pedestrians, though it beat the rules on cyclists, 4 of 6. It stays a measured second
   opinion, not a replacement."

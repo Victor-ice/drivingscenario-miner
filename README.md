@@ -36,7 +36,8 @@ docker compose run --rm pipeline scenario-miner demo --inject-outage
 
 Run it after the [Quick start](#quick-start)'s clone and download steps; Compose starts the
 database, the Prefect server, toxiproxy and the alert inbox itself. If the database already
-holds data, run `scenario-miner reset-demo --yes` first (it keeps the embedding cache).
+holds data, run `scenario-miner reset-demo --yes` first (it keeps the embedding cache, but
+also deletes the [VLM answers](#vlm-tags), which take about 2 hours to rebuild on the GPU).
 
 Real output on nuScenes mini (8-CPU laptop, no GPU, warm embedding cache; 69 s wall clock
 including container start; Docker Compose's own container-status lines are left out):
@@ -232,7 +233,8 @@ output as above.
 
 Does a curated training set beat a random one of the same size? One command runs the whole
 comparison as a Prefect flow (`train_compare`, on the dashboard at http://localhost:4200) and
-logs every fit to MLflow:
+logs every fit to MLflow. It trains on the latest snapshot, so run the
+[pipeline demo](#pipeline-demo) first:
 
 ```bash
 docker compose up -d mlflow prefect-server
@@ -271,7 +273,10 @@ scenario-miner train-compare
 ```
 
 A second run, in a new process, printed every number identically. Only the last line
-differed (`next-move v2`), because the registry already held v1.
+differed (`next-move v2`), because the registry already held v1. The final model's training
+frames (see MLflow below) were added to what MLflow records after this run; MLflow was then
+emptied and both runs repeated, and they printed exactly the output above again (v1, then
+v2).
 
 **The task.** From one front-camera picture (its CLIP vector) plus the car's current speed
 and yaw rate from the CAN bus, predict what the car does in the next 1.5 s: keep going, slow
@@ -285,12 +290,14 @@ the car's own state too. The label rules are in
 [docs/design-decisions.md](docs/design-decisions.md#training-data-and-vlm-tags-week-4-with-the-numbers-measured-on-nuscenes-mini).
 
 **The comparison was fixed before any result was seen.** Everything below was written in the
-[week 4 design](docs/superpowers/specs/2026-12-17-week4-design.md) and pinned in code before the
-first fit, and nothing changed afterwards:
+[week 4 design](docs/superpowers/specs/2026-12-17-week4-design.md) and
+[plan](docs/superpowers/plans/2026-12-17-week4.md) and pinned in code before the first fit,
+and nothing changed afterwards (the pool size is the one number measured later):
 
 - **Model:** logistic regression (scikit-learn, `C = 1.0`, class-balanced weights) on the
   512 CLIP numbers plus speed and yaw rate. No tuning.
-- **Budget:** 400 training frames per fit, from a pool of 1,761–1,790 frames per fold.
+- **Budget:** 400 training frames per fit. (Measured afterwards: the pool held 1,761–1,790
+  frames per fold.)
 - **Random:** 400 frames drawn uniformly from the pool. **Curated:** drop near-duplicates
   (week 3's rule, cosine ≥ 0.99), take an equal share of each next move, and within a move
   prefer frames carrying rarer scenario tags.
@@ -308,8 +315,8 @@ first fit, and nothing changed afterwards:
 **Result: random is better than curated at this data size.** Curated − random is -0.022
 balanced accuracy, and its 95% interval (-0.039 … -0.006) lies entirely below 0, so by the
 pre-registered rule random wins. The difference is small: less than a sixth of the
-run-to-run spread (sd 0.14–0.16, which mostly reflects how different the folds are). The
-interval only covers part of the uncertainty; see the limits below. Following the same rule,
+run-to-run spread (sd 0.14–0.16). The interval only covers part of the uncertainty; see the
+limits below. Following the same rule,
 the registered model `next-move` v1 was trained on a random 400-frame subset of all 10
 scenes.
 
@@ -344,7 +351,8 @@ There are no intervals, so differences between columns are descriptive only.
 - `night` is easy for every method (0.93–0.97), the state-only model included, so it
   reflects how predictable those three scenes' moves are from speed and yaw rate, not the
   night picture.
-- `cyclist` shows the largest gap: curated 0.53, random 0.67, state only 0.73.
+- `cyclist` shows the largest curated − random gap: curated 0.53, random 0.67, state only
+  0.73.
 - The motion tags partly coincide with the labels by construction, so their numbers say
   little. `stopped` and `first_in_line` come from the same speed signal as the labels: of 576
   frames tagged stopped, 554 are labelled stop (344 of 360 for first_in_line), and 0.50 for
@@ -370,17 +378,23 @@ There are no intervals, so differences between columns are descriptive only.
 **MLflow.** The experiment `curated-vs-random` holds one parent run per `train-compare` call
 with 1,000 child runs: 100 fits each for random, curated and state only, the three
 ablations, and random and curated at C = 0.1 and C = 10. Each child run logs `method`,
-`seed`, `fold`, `C`, `n_train` and its metrics. The parent run and the registered model
-`next-move` carry the snapshot version, dataset fingerprint (a hash of the frame tokens and
-label version), code fingerprint, git commit, label version and embedder, and the model also
-records its selection method and reason. "Which data trained this model?" is one click. The
-link above is for a local run: MLflow stores everything in a Docker volume on the machine
-that ran it, and rerunning `train-compare` recreates the runs with the same numbers (as the
-second run above did).
+`seed`, `fold`, `C`, `n_train` and its metrics. The parent run, every child run and the
+registered model `next-move` carry the same lineage tags:
 
-![MLflow: the curated-vs-random experiment and the registered next-move model](docs/img/mlflow.png)
+- `snapshot_version` and `dataset_fingerprint`: a hash of the frame tokens and label version
+  of the snapshot's whole training pool (2,222 frames), the pool every subset is drawn from;
+- `code_fingerprint`: week 3's hash of the week 1–3 dataset code (the same one a snapshot
+  stores), and `training_code_fingerprint`: a hash of the week 4 training code (labels,
+  selection, experiment, flow and tracking modules);
+- `git_commit`, `label_version` and `embedder`.
 
-*Caption placeholder: the owner adds the screenshot and its caption.*
+The run that registers the model also stores its exact training frames: `training_frames.json`
+lists the 400 frame tokens with the selection method and seed (seed 0), and the run has
+`final_method` and `final_seed` params. The model version is tagged with its selection method,
+seed and reason and a `training_frames_fingerprint` of those 400 frames. The link above is for
+a local run: MLflow stores everything in a Docker volume on the machine that ran it, and
+rerunning `train-compare` recreates the runs with the same numbers (as the second run above
+did).
 
 ## VLM tags
 
@@ -458,8 +472,9 @@ What this shows:
 
 - **The rules were right more often where the two differ: 29 of 40 against 11.**
 - **The VLM over-tags night.** It said yes on 199 of 404 pictures: all 121 pictures of the
-  three night scenes, plus many daytime ones (39 of 41 in scene-0757). All 6 judged
-  night disagreements were daytime pictures it called night.
+  three night scenes, plus many daytime ones (39 of 41 in scene-0757, which is not one of
+  the three night scenes: only their nuScenes descriptions say "Night"). All 6 judged night
+  disagreements were daytime pictures it called night.
 - **It rarely says yes to small things.** Pedestrian in path 1, pedestrian on crosswalk 1,
   cyclist 7 and first in line 1 yes out of 404. Where the rules said first in line and the
   VLM did not, the rules were right 6 of 6.
@@ -473,7 +488,7 @@ What this shows:
   differ, not their overall accuracy, and 5–6 pictures per tag is a rough estimate.
 - **A 0.8B model on a 4 GB GPU.** A larger model might do better; on this GPU the 2B model
   needed 4-bit and twice the time per picture. With the frozen template, the smallest
-  candidate (SmolVLM-500M) could not answer at all.
+  candidate (SmolVLM-500M) gave no usable answer.
 - **The week 2 judgements only measure precision of rule hits**, never what the rules miss.
 
 ## Architecture
