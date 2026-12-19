@@ -783,10 +783,10 @@ because v1 already existed).
     right / VLM right of n): at_intersection 4/2 of 6, congestion 6/0 of 6, cyclist 2/4 of
     6, first_in_line 6/0 of 6, night 6/0 of 6, pedestrian_in_path 3/2 of 5,
     pedestrian_on_crosswalk 2/3 of 5.
-  - The VLM over-tags night (199/404: all 121 night-scene pictures plus many overcast
-    daytime ones, 39 of 41 in scene-0757) and rarely says yes to pedestrians, cyclists or
+  - The VLM over-tags night (199/404: all 121 night-scene pictures plus many daytime
+    ones, 39 of 41 in scene-0757) and rarely says yes to pedestrians, cyclists or
     first in line.
 - **Say it:** "Where the VLM and the rules disagreed, the owner sided with the rules 29
-  times out of 40. The 0.8B model calls overcast days night and almost never sees
+  times out of 40. The 0.8B model calls daytime pictures night and almost never sees
   pedestrians, though it beat the rules on cyclists, 4 of 6. It stays a measured second
   opinion, not a replacement."

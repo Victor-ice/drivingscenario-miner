@@ -458,7 +458,7 @@ What this shows:
 
 - **The rules were right more often where the two differ: 29 of 40 against 11.**
 - **The VLM over-tags night.** It said yes on 199 of 404 pictures: all 121 pictures of the
-  three night scenes, plus many overcast daytime ones (39 of 41 in scene-0757). All 6 judged
+  three night scenes, plus many daytime ones (39 of 41 in scene-0757). All 6 judged
   night disagreements were daytime pictures it called night.
 - **It rarely says yes to small things.** Pedestrian in path 1, pedestrian on crosswalk 1,
   cyclist 7 and first in line 1 yes out of 404. Where the rules said first in line and the
