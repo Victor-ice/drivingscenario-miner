@@ -54,7 +54,9 @@ def engine(_engine):
 def prefect_harness():
     from prefect.testing.utilities import prefect_test_harness
 
-    with prefect_test_harness():
+    # Prefect's default 30 s start-up limit is too tight on a slow or busy laptop (the
+    # temporary server has measured 50-65 s there); a slow start is not a test failure.
+    with prefect_test_harness(server_startup_timeout=120):
         yield
 
 
