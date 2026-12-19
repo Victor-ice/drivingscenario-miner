@@ -18,6 +18,27 @@ can rebuild its own results. Last, it tests whether curated training data beats 
 data for a small driving model (every fit tracked in MLflow), and measures a local
 vision-language model's tags against the rules and the owner's judgements.
 
+## Results at a glance
+
+All numbers are measured on nuScenes mini (10 scenes, 404 moments, 2,424 camera frames);
+each links to the section with the full output and its limits.
+
+| Area | Result |
+| --- | --- |
+| [Search](#search-quality) | CLIP text search over every camera frame. Scene-level concepts work (construction, trucks, parking lots: 5 / 5 relevant in the top 5); small objects and actions do not ("a cyclist riding a bicycle": 0 / 5), which is why the tags below exist. |
+| [Scenario tags](#scenario-tags) | 14 tags computed from the HD map, CAN bus and 3D boxes. The owner judged 125 hits by eye: of the tags with 9–10 judged hits, six were right on 9 / 10 or better, four broken rules were found and fixed (`cut_in` was right on only 2 of 18), and `at_intersection` (1 / 10) is a documented limit. |
+| [Pipeline](#pipeline-demo) | One Prefect command processes two data drops with a real database outage injected: two failed attempts, success on the third, an alert when retries run out. Each drop saves a snapshot that `verify` rebuilds exactly (705 / 705 tags). |
+| [Near-duplicates](#near-duplicates) | Cut-off 0.99, chosen from 40 owner-judged frame pairs; no band met the rule fixed in advance, so the cautious setting won. |
+| [Training data](#training-data-experiment) | Pre-registered curated vs random training data (5 scene folds × 20 seeds): random 0.60, curated 0.58 balanced accuracy, difference −0.022 (95% interval −0.039 … −0.006), so **random was better at this data size**. Speed and turn rate alone scored 0.61: the picture added nothing measurable. |
+| [VLM tags](#vlm-tags) | A local 0.8B vision-language model on a 4 GB GPU tagged all 404 front pictures. On 40 owner-judged pictures where it and the rules disagree, the **rules were right 29 times and the VLM 11**. |
+| MLOps | Every fit is tracked in MLflow; the registered model records its snapshot, its exact 400 training frames, its seed and code fingerprints. CI runs the unit tests, the pipeline with an outage, and the training flow on small test data. |
+
+![Search UI: the query "construction zone" returns five frames of scene-0061, each with its camera, CLIP score, scenario tags and object counts](docs/img/search-ui.png)
+
+*The Streamlit search page for "construction zone": each hit shows its scene, camera, CLIP
+score, scenario tags and labelled object counts. Camera images from
+[nuScenes](https://www.nuscenes.org/) (© Motional), CC BY-NC-SA 4.0.*
+
 > **Status: all 4 weeks done.** Ingest, embeddings, search, rule-based scenario tags, a
 > coverage report and a Streamlit UI (weeks 1–2); a Prefect pipeline over data drops with
 > retries, alerts, near-duplicate marking and verifiable dataset snapshots (week 3); a
@@ -841,4 +862,6 @@ recorded output is above.
 ## Data license
 
 nuScenes is licensed under CC BY-NC-SA 4.0 for non-commercial use. No nuScenes data is
-stored in this repository.
+stored in this repository, except the camera frames visible in the search-UI screenshot
+(`docs/img/search-ui.png`), which is shared under the same CC BY-NC-SA 4.0 licence with
+credit to nuScenes (© Motional).

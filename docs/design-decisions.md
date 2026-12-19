@@ -807,3 +807,21 @@ repeated: every printed number was the same again, and the registry again got v1
   times out of 40. The 0.8B model calls daytime pictures night (all 6 judged night
   disagreements, and most of the daytime scene-0757) and almost never sees pedestrians, though it beat the rules on cyclists, 4 of 6. It stays a measured second
   opinion, not a replacement."
+
+## Presentation
+
+### A results table first, and one screenshot with real camera images
+
+- **Decision:** the README opens with a seven-row "Results at a glance" table, each row
+  linking to the section with the full output and its limits, followed by one screenshot of
+  the search UI that shows real nuScenes camera frames, credited and under CC BY-NC-SA 4.0.
+- **Why:** a reviewer reads the top of a README for about 30 seconds; the measured results,
+  including the negative ones, are the strongest evidence, and a picture of real driving
+  frames with their tags shows what the tool does faster than any paragraph.
+- **Alternative:** a screenshot of the Coverage page (charts only), which would have kept
+  the repository entirely free of nuScenes images, as it was through week 4.
+- **Trade-off:** the repository now holds one image with nuScenes pixels. The licence allows
+  that for non-commercial use with credit and the same licence, and the README's licence
+  section says exactly which file it is; all other images and data stay out of git.
+- **Say it:** "I kept the dataset out of the repo except one credited screenshot, because a
+  reviewer should see the tool working in the first ten seconds."
